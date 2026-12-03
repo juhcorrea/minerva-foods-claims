@@ -2,7 +2,7 @@
   'use strict';
   const MONTHS=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
   const MONTHS_LONG=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
-  const COLORS=['#2E5372','#E84752','#BDB58C','#527E8A'];
+  const COLORS=['#2C5372','#E83948','#C7B475','#527E8A'];
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number=value=>value===null||value===undefined||value===''?null:Number.isFinite(Number(value))?Number(value):null;
   const integer=value=>Number(value||0).toLocaleString('pt-BR',{maximumFractionDigits:0});
@@ -10,7 +10,6 @@
   const money=value=>number(value)==null?'—':Number(value).toLocaleString('pt-BR',{maximumFractionDigits:0});
   const pct=value=>number(value)==null?'—':(Number(value)*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
   const days=value=>number(value)==null?'—':Number(value).toLocaleString('pt-BR',{maximumFractionDigits:1});
-  const compact=value=>{if(number(value)==null)return'—';const n=Number(value),a=Math.abs(n),unit=a>=1e9?1e9:a>=1e6?1e6:a>=1e3?1e3:1,suffix=unit===1e9?'B':unit===1e6?'M':unit===1e3?'k':'';return(n/unit).toLocaleString('pt-BR',{maximumFractionDigits:0})+suffix;};
   const date=value=>value?String(value).slice(0,10).split('-').reverse().join('/'):'—';
   const sum=(rows,key)=>rows.reduce((total,row)=>total+(number(row[key])||0),0);
   const safeList=value=>Array.isArray(value)?value:[];
@@ -58,12 +57,13 @@
     const totalView=chartTotal(sum(records,'received'),sum(records,'count'),'receipt',records.flatMap(row=>safeList(row.rows)),'Recebimento mensal · '+scopeInfo(model).period,'pagamentos');
     if(!years.length)return empty()+totalView;
     const legend=years.map((y,i)=>'<span><i style="--exec-series:'+COLORS[i%COLORS.length]+'"></i>'+y+'</span>').join('');
-    const cells=MONTHS.map((month,index)=>({month,index})).filter(({index})=>!pick.months?.length||pick.months.includes(index+1)).map(({month,index})=>{
-      const bars=years.map((year,yi)=>{const record=records.find(r=>Number(r.year)===year&&Number(r.month)===index+1),value=number(record?.received)||0,period=year+'-'+String(index+1).padStart(2,'0');
-        return'<button type="button" class="exec-yoy-bar" data-chart-month="'+period+'" aria-label="Recebimentos de '+month+' '+year+': USD '+money(value)+'" title="'+month+' '+year+' · USD '+money(value)+'" style="--exec-bar-height:'+Math.max(0,value/max*100)+'%;--exec-series:'+COLORS[yi%COLORS.length]+'"><span class="exec-yoy-value">'+esc(compact(value))+'</span><span class="exec-yoy-fill" aria-hidden="true"></span></button>';
+    const cellsFor=(series)=>MONTHS.map((month,index)=>({month,index})).filter(({index})=>!pick.months?.length||pick.months.includes(index+1)).map(({month,index})=>{
+      const bars=series.map((year)=>{const yi=years.indexOf(year),record=records.find(r=>Number(r.year)===year&&Number(r.month)===index+1),value=number(record?.received)||0,period=year+'-'+String(index+1).padStart(2,'0');
+        return'<button type="button" class="exec-yoy-bar" data-chart-month="'+period+'" aria-label="Recebimentos de '+month+' '+year+': USD '+money(value)+'" title="'+month+' '+year+' · USD '+money(value)+'" style="--exec-bar-height:'+Math.max(0,value/max*100)+'%;--exec-series:'+COLORS[yi%COLORS.length]+'"><span class="exec-yoy-value">'+esc(money(value))+'</span><span class="exec-yoy-fill" aria-hidden="true"></span></button>';
       }).join('');return'<div class="exec-yoy-month '+(index+1===pick.month?'exec-selected-month':'')+'"><div class="exec-yoy-pair">'+bars+'</div><span class="exec-yoy-label">'+month+'</span></div>';
     }).join('');
-    return'<div class="exec-yoy-legend" aria-label="Legenda dos anos">'+legend+'<span class="exec-chart-help">Clique no mês para abrir o Controle</span></div><div class="exec-yoy-scroll"><div class="exec-yoy" style="grid-template-columns:repeat('+(pick.months?.length||12)+',minmax(0,1fr));'+(pick.months?.length?'min-width:0;':'')+'" role="group" aria-label="Recebimentos mensais por ano">'+cells+'</div></div>'+totalView;
+    const cells=cellsFor(years),printRows=years.length>1?'<div class="exec-yoy-print">'+years.map(year=>'<div class="exec-yoy-print-series"><strong>'+year+'</strong><div class="exec-yoy" style="grid-template-columns:repeat('+(pick.months?.length||12)+',minmax(0,1fr))">'+cellsFor([year])+'</div></div>').join('')+'</div>':'';
+    return'<div class="exec-yoy-legend" aria-label="Legenda dos anos">'+legend+'<span class="exec-chart-help">Clique no mês para abrir o Controle</span></div><div class="exec-yoy-scroll'+(years.length>1?' exec-yoy-screen-multiple':'')+'"><div class="exec-yoy" style="grid-template-columns:repeat('+(pick.months?.length||12)+',minmax('+Math.max(78,years.length*78)+'px,1fr));min-width:'+(pick.months?.length||12)*Math.max(85,years.length*85)+'px;" role="group" aria-label="Recebimentos mensais por ano">'+cells+'</div></div>'+printRows+totalView;
   }
   function renderCountries(report){
     const rows=safeList(report.negotiationPortfolio?.byCountry),total=sum(rows,'amount'),period=report.negotiationPortfolio?.allYears?'Todos os anos':scopeInfo(model).period;
@@ -73,9 +73,9 @@
   }
   function renderOpen(report){
     const rows=safeList(report.openByCountry),max=Math.max(1,...rows.map(row=>number(row.total)||0));
-    const statuses=[['negotiating','Em negociação','#2E5372'],['inAnalysis','Em análise','#BDB58C'],['awaitingCosts','Aguardando custos','#E84752']];
+    const statuses=[['negotiating','Em negociação','#2C5372'],['inAnalysis','Em análise','#C7B475'],['awaitingCosts','Aguardando custos','#E83948']];
     if(!rows.length)return empty('Nenhum claim aberto no recorte');
-    return'<div class="exec-status-legend">'+statuses.map(([,label,color])=>'<span><i style="background:'+color+'"></i>'+label+'</span>').join('')+'</div><div class="exec-country-bars">'+rows.map(row=>'<button type="button" class="exec-country-row" '+detailAttr('claim','Claims em aberto · '+row.country,row.rows,integer(row.total)+' claims')+'><span class="exec-country-name">'+countryFlag(row.country)+esc(row.country||'Não informado')+'</span><span class="exec-stacked-track">'+statuses.map(([field,label,color])=>'<span class="exec-stacked-segment" style="width:'+Math.max(0,(number(row[field])||0)/max*100)+'%;background:'+color+'" title="'+esc(label)+': '+integer(row[field])+'">'+((number(row[field])||0)>0?'<b>'+integer(row[field])+'</b>':'')+'</span>').join('')+'</span><strong>'+integer(row.total)+'</strong></button>').join('')+'</div>';
+    return'<div class="exec-status-legend">'+statuses.map(([,label,color])=>'<span><i style="background:'+color+'"></i>'+label+'</span>').join('')+'</div><div class="exec-country-bars">'+rows.map(row=>'<button type="button" class="exec-country-row" '+detailAttr('claim','Claims em aberto · '+row.country,row.rows,integer(row.total)+' claims')+'><span class="exec-country-name">'+countryFlag(row.country)+esc(row.country||'Não informado')+'</span><span class="exec-stacked-track">'+statuses.map(([field,label,color])=>'<span class="exec-stacked-segment" style="width:'+Math.max(0,(number(row[field])||0)/max*100)+'%;background:'+color+';color:'+(field==='inAnalysis'?'#233b4d':'#ffffff')+'" title="'+esc(label)+': '+integer(row[field])+'">'+((number(row[field])||0)>0?'<b>'+integer(row[field])+'</b>':'')+'</span>').join('')+'</span><strong>'+integer(row.total)+'</strong></button>').join('')+'</div>';
   }
   function renderClaimSummary(report,scope){
     const years=new Set(safeList(model.meta?.years).map(Number)),months=new Set(scope.months),asOf=model.meta?.asOf||'9999-12-31';

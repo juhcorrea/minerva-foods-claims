@@ -30,3 +30,15 @@
 @media print{.correction-progress-button[aria-pressed=false]{display:none}.correction-divergence-button[aria-pressed=true]{color:#614710!important}#correctionTable tr.correction-receipt-divergence>td{background:#fff4d8!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 
 @media print{.correction-progress-cell[data-progress-done=false][data-progress-divergence=false]::after{content:"Pendente";color:var(--ink);font-size:7pt}}
+
+.correction-followup-summary{font-size:calc(11px * var(--minerva-text-scale,1));line-height:1.7;color:var(--ink);white-space:normal}
+.correction-followup-form{margin:18px 0 26px;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.correction-followup-form h3{margin:0 0 8px}.correction-followup-form>p{font-size:12px;line-height:1.6;color:var(--muted)}
+.correction-followup-form fieldset{border:0;padding:0;margin:16px 0 0;min-width:0}
+.correction-followup-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(150px,1fr);gap:14px;margin-bottom:16px}
+.correction-followup-fields label{display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:600}
+.correction-followup-fields input,.correction-followup-fields textarea{font:inherit;font-weight:400;min-width:0;width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink)}
+.correction-followup-fields textarea{resize:vertical;line-height:1.6}.correction-followup-note{grid-column:1/-1}
+.correction-followup-fields :focus-visible{outline:2px solid var(--blue);outline-offset:2px}.correction-followup-message:empty{display:none}
+@media(max-width:600px){.correction-followup-fields{grid-template-columns:1fr}.correction-followup-form{padding:14px}}
+@media print{.correction-followup-form button,.correction-followup-message,[data-correction-followup]{display:none!important}.correction-followup-fields input,.correction-followup-fields textarea{border:0;background:none}.correction-followup-form{break-inside:avoid}}
