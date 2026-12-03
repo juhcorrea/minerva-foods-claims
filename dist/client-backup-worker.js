@@ -10,7 +10,11 @@ const cpPlain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value
 const cpKey=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 // Old acknowledgements omit receiptDivergence; they remain valid and mean false.
 // A financial review that is still pending cannot also be marked as adjusted.
-const isCorrectionProgressState=value=>cpPlain(value)&&typeof value.done==='boolean'&&(!Object.hasOwn(value,'receiptDivergence')||typeof value.receiptDivergence==='boolean')&&!(value.done&&value.receiptDivergence);
+const cpText=(value,max,multiline=false)=>typeof value==='string'&&value.length<=max&&!(multiline?/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/:/[\u0000-\u001f\u007f]/).test(value);
+const cpDate=value=>typeof value==='string'&&(value===''||/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value);
+const isCorrectionProgressState=value=>cpPlain(value)&&typeof value.done==='boolean'&&(!Object.hasOwn(value,'receiptDivergence')||typeof value.receiptDivergence==='boolean')&&!(value.done&&value.receiptDivergence)&&(!Object.hasOwn(value,'responsible')||cpText(value.responsible,120))&&(!Object.hasOwn(value,'note')||cpText(value.note,2000,true))&&(!Object.hasOwn(value,'dueDate')||cpDate(value.dueDate))&&(!Object.hasOwn(value,'entryRevision')||cpText(value.entryRevision,100)&&value.entryRevision.length>0);
+const correctionProgressEntryRevision=entry=>entry?.entryRevision||entry?.updatedAt||'none';
+const correctionProgressDetails=value=>Object.fromEntries(['responsible','note','dueDate'].filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key].trim()]));
 class CorrectionProgressError extends Error {
   constructor(status,code,message){super(message);this.name='CorrectionProgressError';this.status=status;this.code=code;}
 }
@@ -46,15 +50,19 @@ async function readCorrectionProgress(bucket){
   for(const object of objects)if(object)Object.assign(entries,object.value.entries);
   return {value:{schemaVersion:1,revision,entries},etag:revision,revision};
 }
-async function saveProgressEntry(bucket,key,entry,{validate=async()=>{},attempts=5}={}){
-  if(!cpKey(key)||!isCorrectionProgressState(entry)||typeof validate!=='function'||!Number.isInteger(attempts)||attempts<1||attempts>5)cpFail(400,'INVALID_CORRECTION_PROGRESS','Informe uma correção e uma marcação válidas.');
+async function saveProgressEntry(bucket,key,entry,{validate=async()=>{},attempts=5,expectedRevision}={}){
+  if(!cpKey(key)||!isCorrectionProgressState(entry)||typeof validate!=='function'||!Number.isInteger(attempts)||attempts<1||attempts>5||(expectedRevision===undefined&&['responsible','note','dueDate'].some(field=>Object.hasOwn(entry,field)))||(expectedRevision!==undefined&&(!cpText(expectedRevision,100)||!expectedRevision)))cpFail(400,'INVALID_CORRECTION_PROGRESS','Informe uma correção, uma marcação e uma revisão válidas.');
   const objectKey=CORRECTION_PROGRESS_SHARD_PREFIX+key[0]+'.json',index=parseInt(key[0],16)+1;
   for(let attempt=0;attempt<attempts;attempt++){
-    const found=await cpReadObject(bucket,objectKey,index),next={schemaVersion:1,revision:crypto.randomUUID(),entries:{...(found?.value.entries||{}),[key]:entry}},body=JSON.stringify(next);
+    const found=await cpReadObject(bucket,objectKey,index),previous=found?.value.entries[key]||(await cpReadObject(bucket,CORRECTION_PROGRESS_LEGACY_KEY,0))?.value.entries[key];
+    if(expectedRevision!==undefined&&expectedRevision!==correctionProgressEntryRevision(previous))cpFail(409,'CORRECTION_PROGRESS_CHANGED','Este acompanhamento foi alterado por outra pessoa. Atualize a visão antes de salvar.');
+    // Legacy clients may change a mark without sending workflow fields. Keep the
+    // saved details instead of silently deleting another reviewer's work.
+    const savedEntry={...correctionProgressDetails(previous||{}),...entry,...correctionProgressDetails(entry),entryRevision:crypto.randomUUID()},next={schemaVersion:1,revision:crypto.randomUUID(),entries:{...(found?.value.entries||{}),[key]:savedEntry}},body=JSON.stringify(next);
     if(cpEncoder.encode(body).byteLength>CORRECTION_PROGRESS_OBJECT_BYTES)cpFail(409,'PROGRESS_CAPACITY','O acompanhamento atingiu o limite. Avise a administração.');
     await validate();
     const written=await bucket.put(objectKey,body,{onlyIf:found?{etagMatches:found.etag}:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'application/json; charset=utf-8'}});
-    if(written)return {entry,correctionProgressRevision:correctionProgressRevision(await readCorrectionProgressMetadata(bucket))};
+    if(written)return {entry:savedEntry,correctionProgressRevision:correctionProgressRevision(await readCorrectionProgressMetadata(bucket))};
   }
   cpFail(409,'CORRECTION_PROGRESS_CHANGED','Outra marcação foi salva ao mesmo tempo. Tente novamente.');
 }
@@ -121,7 +129,7 @@ function migrationProgress(value) {
   for (const [key, record] of Object.entries(value.entries)) {
     if (!/^[a-f0-9]{64}$/.test(key) || !isCorrectionProgressState(record)) migrationInvalid();
     // SHA-256 keys identify corrections. They are data, not authentication hashes.
-    entries[key] = migrationPick(record, ['done','receiptDivergence','updatedAt','updatedBy','updatedByUserId','reportRevision']);
+    entries[key] = migrationPick(record, ['done','receiptDivergence','updatedAt','updatedBy','updatedByUserId','reportRevision','responsible','note','dueDate','entryRevision']);
   }
   return {schemaVersion:1, entries};
 }

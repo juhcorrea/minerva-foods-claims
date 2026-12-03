@@ -244,3 +244,16 @@ test('publication racing a correction acknowledgement rejects the stale revision
  const result=await f.call('/api/correction-progress',{cookie:f.admin,method:'POST',body:{key,done:true,reportRevision:published.revision}});
  assert.equal(changed,true);assert.equal(result.status,409);assert.equal(result.body.code,'REPORT_CHANGED');assert.equal(f.env.BUCKET.objects.has('private/correction-progress-v1.json'),false);
 });
+
+
+test('browser follow-up saves shared details with per-item concurrency and never rewrites published sources',async()=>{
+ const f=await fixture(),published=await f.publish(),key='c'.repeat(64),request={key,done:false,receiptDivergence:true,reportRevision:published.revision,progressRevision:'none',responsible:'Equipe Exemplo',note:'Conferir comprovante.\nAguardar retorno.',dueDate:'2026-12-15'};
+ const originals=new Map([...f.env.BUCKET.objects].filter(([name])=>!name.includes('correction-progress')).map(([name,item])=>[name,item.text]));
+ const missingRevision={...request};delete missingRevision.progressRevision;assert.equal((await f.call('/api/correction-progress',{cookie:f.admin,method:'POST',body:missingRevision})).status,400);
+ const saved=await f.call('/api/correction-progress',{cookie:f.admin,method:'POST',body:request});assert.equal(saved.status,200);for(const field of ['responsible','note','dueDate'])assert.equal(saved.body.progress[field],request[field]);assert(saved.body.progress.progressRevision!=='none');
+ const reloaded=(await f.call('/api/client-report/progress',{cookie:f.admin})).body;assert.deepEqual(reloaded.entries[key],saved.body.progress);
+ const stale=await f.call('/api/correction-progress',{cookie:f.admin,method:'POST',body:{...request,note:'Old screen'}});assert.equal(stale.status,409);assert.equal(stale.body.code,'CORRECTION_PROGRESS_CHANGED');
+ for(const invalid of [{responsible:'x'.repeat(121)},{note:[]},{dueDate:'2026-02-29'},{progressRevision:null}])assert.equal((await f.call('/api/correction-progress',{cookie:f.admin,method:'POST',body:{...request,...invalid}})).status,400);
+ const stateOnly=await f.call('/api/correction-progress',{cookie:f.admin,method:'POST',body:{key,done:true,reportRevision:published.revision}});assert.equal(stateOnly.status,200);assert.equal(stateOnly.body.progress.note,request.note);
+ for(const [name,text]of originals)assert.equal(f.env.BUCKET.objects.get(name).text,text,'Preserve '+name);
+});

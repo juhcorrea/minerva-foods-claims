@@ -2,7 +2,7 @@
   'use strict';
   // Corporate frame follows the two Minerva decks supplied by the user.
   // All report numbers still come from the current applied meeting payload.
-  const C={blue:'2E5372',ink:'263746',coral:'E84752',beige:'BDB58C',muted:'637484',line:'CCD5DB',pale:'E8EDF0',bg:'F2F3F4',green:'2F7865',white:'FFFFFF'};
+  const C={blue:'2C5372',ink:'263746',coral:'E83948',beige:'C7B475',muted:'637484',line:'CCD5DB',pale:'EAEFF5',bg:'EAEFF5',green:'2F7865',white:'FFFFFF'};
   const FONT='Montserrat',W=13.333333,H=7.5,M=.38;
   const IDS=['summary','trend','analysts','suppliers','goal'];
   const EXPORT_REVISION='Minerva Claims export 2026-11-03-r4';

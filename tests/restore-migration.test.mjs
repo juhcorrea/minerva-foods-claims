@@ -62,7 +62,7 @@ test('restore rejects nonempty destination and damaged checksum before any write
 });
 
 test('receipt divergence survives backup restore and malformed states fail before any writes',async()=>{
- const original=fixtures(),key='b'.repeat(64);original[keys[1]].entries[key]={done:false,receiptDivergence:true,updatedAt:stamp,updatedBy:'Financeiro Exemplo',updatedByUserId:'owner',reportRevision:'older-report'};
+ const original=fixtures(),key='b'.repeat(64);original[keys[1]].entries[key]={done:false,receiptDivergence:true,updatedAt:stamp,updatedBy:'Financeiro Exemplo',updatedByUserId:'owner',reportRevision:'older-report',responsible:'Equipe Exemplo',note:'Conferência pendente',dueDate:'2026-12-15',entryRevision:'qa-review-revision'};
  const backup=await pack(original),destination=new Bucket();await restoreMigrationObjects(destination,backup,{confirmNewEmptyBucket:true});assert.deepEqual(destination.objects.get(keys[1]).value,original[keys[1]],'New divergence and unchanged legacy done records both survive');
  for(const invalid of [{done:true,receiptDivergence:true},{done:false,receiptDivergence:'true'},{done:false,receiptDivergence:null}]){
   const altered=await pack(),file='dados/acompanhamento-correcoes.json',value=JSON.parse(new TextDecoder().decode(altered.files.get(file)));value.entries[key]=invalid;

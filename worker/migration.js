@@ -47,7 +47,7 @@ function migrationProgress(value) {
   for (const [key, record] of Object.entries(value.entries)) {
     if (!/^[a-f0-9]{64}$/.test(key) || !isCorrectionProgressState(record)) migrationInvalid();
     // SHA-256 keys identify corrections. They are data, not authentication hashes.
-    entries[key] = migrationPick(record, ['done','receiptDivergence','updatedAt','updatedBy','updatedByUserId','reportRevision']);
+    entries[key] = migrationPick(record, ['done','receiptDivergence','updatedAt','updatedBy','updatedByUserId','reportRevision','responsible','note','dueDate','entryRevision']);
   }
   return {schemaVersion:1, entries};
 }

@@ -54,6 +54,38 @@ test('hosted bootstrap initializes with the actual collapsible filters markup an
   assert.equal(h.document.getElementById('teamGate').hidden,true);assert(h.document.body.classList.contains('team-authenticated'));
 });
 
+test('first published load never presents import placeholders and failure allows retry',async()=>{
+  let release,attempt=0;const pending=new Promise(resolve=>release=resolve),route='/api/report?years=2026&asOf=2026-11-06&correctionScenario=corrected';
+  const h=harness({responses:{[route]:()=>++attempt===1?pending:{revision:'ready',model:{summary:{}}}}});await h.settled();
+  assert.equal(h.window.MinervaApp.state.publishedLoadStatus,'loading');assert(h.document.body.classList.contains('report-first-load'));
+  assert.equal(h.document.getElementById('publishedLoadStatus').hidden,false);assert.equal(h.document.getElementById('publishedLoadRetry').hidden,true);
+  release({ok:false,status:503,json:async()=>({error:'Falha temporária de leitura'})});await h.settled();
+  assert.equal(h.window.MinervaApp.state.publishedLoadStatus,'error');assert.equal(h.document.getElementById('publishedLoadRetry').hidden,false);
+  h.document.getElementById('publishedLoadRetry').click();await h.settled();
+  assert.equal(h.window.MinervaApp.state.publishedLoadStatus,'ready');assert.equal(h.loaded.length,1);assert.equal(h.document.getElementById('publishedLoadStatus').hidden,true);
+  assert(!h.document.body.classList.contains('report-first-load'));
+});
+
+test('published loading progress uses actual parts and removes false completion during calculation',async()=>{
+  const base={authenticated:true,approved:true,role:'admin',status:'approved',name:'Pessoa exemplo',userId:'test-person',analysisMode:'browser'};
+  const code=source.replace('  boot();',"  global.MinervaClientAnalysis={load:global.testLoad};boot();");
+  // Inject a controlled browser loader before bootstrap; no private bases or timers.
+  const injected=code.replace('  createUI();',"  global.testLoad=(_options,callbacks)=>{global.testCallbacks=callbacks;return new Promise(resolve=>global.testResolve=resolve);};createUI();");
+  const h=harness({code:injected,responses:{'/api/session':base}});await h.settled();
+  h.window.testCallbacks.onProgress({phase:'download',loaded:3,total:8});
+  const meter=h.document.getElementById('publishedLoadProgress');assert.equal(meter.value,3);assert.equal(meter.max,8);assert.equal(meter.getAttribute('aria-valuetext'),'3 de 8 partes conferidas');
+  h.window.testCallbacks.onProgress({phase:'analysis'});assert.equal(meter.hasAttribute('value'),false);assert.equal(meter.hasAttribute('aria-valuetext'),false);
+  h.window.testResolve({revision:'ready',model:{summary:{}}});await h.settled();assert.equal(h.window.MinervaApp.state.publishedLoadStatus,'ready');
+});
+
+test('failed refresh keeps the last valid model and identifies stale data explicitly',async()=>{
+  const route='/api/report?years=2026&asOf=2026-11-06&correctionScenario=corrected';let attempt=0;
+  const h=harness({responses:{[route]:()=>++attempt===1?{revision:'ready',model:{summary:{}}}:{ok:false,status:503,json:async()=>({error:'Leitura indisponível'})}}});await h.settled();
+  const previous={summary:{synthetic:42}};h.window.MinervaApp.state.model=previous;
+  await h.window.MinervaTeam.refresh();assert.equal(h.window.MinervaApp.state.model,previous);assert.equal(h.window.MinervaApp.state.publishedLoadStatus,'error');
+  assert.match(h.document.getElementById('publishedLoadMessage').textContent,/última leitura permanecem/);assert(!h.document.body.classList.contains('report-first-load'));
+});
+
 test('regression fixture rejects the previous non-child insertion before the session check',()=>{
   const legacy=source.replace(/    if \(main\) \{\s*\/\/ Filters may be nested[\s\S]*?main\.insertBefore\(toolbar, anchor \|\| main\.firstChild\);\s*\}/,"    if (main) main.insertBefore(toolbar, filters || main.firstChild);");
   assert.notEqual(legacy,source);assert.throws(()=>harness({code:legacy}),{name:'NotFoundError'});

@@ -13,6 +13,7 @@
   'use strict';
   const digest=async(crypto,value)=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',value))].map(byte=>byte.toString(16).padStart(2,'0')).join('');
   const progressValue=value=>value==null?'':String(value).normalize('NFKC').trim().replace(/\s+/g,' ').toUpperCase();
+  const progressDetails=entry=>({...Object.fromEntries(['responsible','note','dueDate'].filter(key=>typeof entry?.[key]==='string').map(key=>[key,entry[key]])),progressRevision:entry?.progressRevision||entry?.entryRevision||entry?.updatedAt||'none'});
   async function correctionProgressKey(group,crypto){
     const refs=[...new Set((group.orders?.length?group.orders:[group.reference]).map(progressValue))].sort();
     const changes=(group.changes||[...(group.year?.changes||[]),...(group.market?.changes||[])]).map(change=>JSON.stringify([progressValue(change.field),progressValue(change.reference),progressValue(change.original),progressValue(change.corrected)])).sort();
@@ -68,11 +69,11 @@
       const reviewModel=engine.getCorrectionReviewModel?.(model)||model;
       await Promise.all((reviewModel.correctionGroups||[]).map(async group=>{
         const key=await correctionProgressKey(group,crypto),entry=progress.entries[key];
-        group.progress={key,done:entry?.done===true,receiptDivergence:entry?.receiptDivergence===true,updatedAt:typeof entry?.updatedAt==='string'?entry.updatedAt:null,updatedBy:typeof entry?.updatedBy==='string'?entry.updatedBy:null};
+        group.progress={key,...progressDetails(entry),done:entry?.done===true,receiptDivergence:entry?.receiptDivergence===true,updatedAt:typeof entry?.updatedAt==='string'?entry.updatedAt:null,updatedBy:typeof entry?.updatedBy==='string'?entry.updatedBy:null};
       }));
       await Promise.all(engine.correctionReviewTargets(model,rows.bd,rows.control).map(async({item,identity})=>{
         const key=await digest(crypto,new TextEncoder().encode(identity)),entry=progress.entries[key]??engine.correctionReviewLegacyProgress(item);
-        const reviewProgress={key,done:entry?.done===true,receiptDivergence:entry?.receiptDivergence===true,updatedAt:typeof entry?.updatedAt==='string'?entry.updatedAt:null,updatedBy:typeof entry?.updatedBy==='string'?entry.updatedBy:null};
+        const reviewProgress={key,...progressDetails(entry),progressRevision:progressDetails(progress.entries[key]).progressRevision,done:entry?.done===true,receiptDivergence:entry?.receiptDivergence===true,updatedAt:typeof entry?.updatedAt==='string'?entry.updatedAt:null,updatedBy:typeof entry?.updatedBy==='string'?entry.updatedBy:null};
         for(const source of [...item.groups,...item.audits,...item.issues])source.reviewProgress=reviewProgress;
       }));
       model.meta={...model.meta,correctionProgressRevision:progress.revision};

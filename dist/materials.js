@@ -117,7 +117,7 @@
     if(!model||!canRead()){host.innerHTML=empty('Carregue as bases para preparar este material.');return;}
     const data=build();if(!data){host.innerHTML=empty('Preparando o material. Atualize a página se ele não aparecer.');return;}
     const values=inputs.periods?.[String(inputYear)]||{};
-    host.classList.add('materials-host');host.innerHTML=`<div class="materials-toolbar"><p><strong>Prévia Do Material</strong>${inputError?`<span role="status" data-material-save-message>${esc(inputError)}</span>`:''}</p><div><button type="button" class="button button-outline" data-material-action="pdf">${icon('download')}Exportar PDF</button><button type="button" class="button button-outline" data-material-action="excel">${icon('download')}Excel</button></div></div>${filters(currentTab,data)}${editor(currentTab,data)}<div class="materials-pages">${buildPages(data,currentTab,values,inputYear).join('')}</div>`;
+    host.classList.add('materials-host');host.innerHTML=`<div class="materials-toolbar"><p><strong>Prévia Do Material</strong>${inputError?`<span role="status" data-material-save-message>${esc(inputError)}</span>`:''}</p><div><button type="button" class="button button-outline" data-material-action="image">Resumo Em Imagem</button><button type="button" class="button button-outline" data-material-action="pdf">${icon('download')}Exportar PDF</button><button type="button" class="button button-outline" data-material-action="excel">${icon('download')}Excel</button></div></div>${filters(currentTab,data)}${editor(currentTab,data)}<div class="materials-pages">${buildPages(data,currentTab,values,inputYear).join('')}</div>`;
     global.MinervaMultiSelect?.refresh?.();loadInputs();
   }
   async function loadInputs(force=false) {
@@ -152,6 +152,107 @@
     printing=true;global.MinervaMultiSelect?.close?.();const root=doc.createElement('div');root.id='materialsPrintRoot';root.className='materials-print-root';root.innerHTML=buildPages(data,name,inputs.periods?.[String(inputYear)]||{},inputYear,true).join('');doc.body.append(root);doc.body.classList.add('materials-printing');
     try{await doc.fonts?.ready;await Promise.all(Array.from(root.querySelectorAll('img')).map(image=>image.decode?.().catch(()=>{})||Promise.resolve()));if(version!==sessionVersion||!canRead()||!root.isConnected){stopPrint();return;}global.print();}catch{stopPrint();}
   }
+  // The image is a presentation of the same filtered report, never a new calculation source.
+  function imageSummary(data,tab,options={}) {
+    const n=data.negotiation||{},d=data.directors||{},carriers=data.carriers||[],meta=data.meta||{};
+    const filters=[['Fornecedor',meta.suppliers],['Operação',meta.operations]].map(([label,values])=>label+': '+(Array.isArray(values)&&values.length?values.join(', '):'Todos'));
+    const sections=tab==='carriers'?[{heading:'Maiores Carteiras Em Negociação',note:negotiationPeriod(data),metrics:[{label:'Total Dos '+carriers.length+' Armadores',value:money(carriers.reduce((sum,row)=>sum+(row.total||0),0))},{label:'Claims Pendentes',value:integer(carriers.reduce((sum,row)=>sum+(row.count||0),0))}],rows:carriers.map(row=>({label:row.name,value:money(row.total),note:integer(row.count)+' claims'})),total:'Universo De Armadores: '+money(data.carrierUniverse?.total)+' · '+integer(data.carrierUniverse?.carrierCount)+' armadores'}]:[
+      {heading:'Reclamado Procedente',note:period(meta),metrics:[{label:'Total Reclamado',value:money(d.total)},{label:'Ocorrências No Recorte',value:integer(d.count)}],rows:(d.byReason||[]).slice(0,5).map(row=>({label:row.name,value:money(row.total),note:integer(row.count)+' claims'})),total:Math.min(5,(d.byReason||[]).length)+' principais motivos · total considera todos os motivos'},
+      {heading:'Carteira Em Negociação',note:negotiationPeriod(data),metrics:[{label:'Negociações',value:money(n.total)},{label:'Jurídico · Somente Total',value:money(n.legalTotal)},{label:'Total Geral',value:money(n.grandTotal)}],rows:(n.byCountry||[]).map(row=>({label:flags[String(row.name||'').toUpperCase()]?.[1]||row.name,value:money(row.total),note:integer(row.count)+' claims'})),total:integer(n.count)+' claims em negociação · sem FUP Suprimentos'}
+    ];
+    return {title:title(tabName(tab)),period:period(meta),filters,sections,source:'Base: BD',position:date(meta.asOf),demo:options.demo===true};
+  }
+  function fupImageSummary(payload,options={}) {
+    const criteria=new Map(payload.criteria||[]),totals=payload.globalTotals||{},groups=payload.groups||[];
+    const count=criteria.get('Claims únicos do filtro'),suppliers=payload.suppliers||[],operations=payload.operations||[];
+    return {title:'FUP Suprimentos',period:payload.period||'Carteira Aberta',filters:[
+      'Fornecedor: '+(suppliers.length?suppliers.join(', '):'Todos')+' · Operação: '+(operations.length?operations.join(', '):'Todas'),
+      ...['Busca','País','Status','Colunas macro'].map(key=>key+': '+(criteria.get(key)||'Todos'))
+    ],sections:[
+      {heading:'Carteira Do Painel',note:'Totais gerais do FUP · Antes dos filtros da lista',metrics:[{label:'Negociações',value:money(totals.negotiation)},{label:'Jurídico · Somente Total',value:money(totals.legal)},{label:'Total Geral',value:money(totals.total)}],rows:[],total:''},
+      {heading:'Fornecedores Do Filtro',note:'Mesmo recorte da lista e do Excel',metrics:[{label:'Negociações Do Filtro',value:money(payload.total)},{label:'Claims Únicos No Filtro',value:integer(count)}],rows:groups.slice(0,6).map(row=>({label:row.supplier,value:money(row.total),note:integer(row.claimCount)+' claims'})),total:Math.min(6,groups.length)+' de '+groups.length+' fornecedores · total considera todos do filtro'}
+    ],source:'Base: BD',position:date(payload.asOf),demo:options.demo===true};
+  }
+  let imagePreview=null,imageVersion=0;
+  function closeImagePreview(){imageVersion++;const previous=imagePreview;imagePreview=null;if(previous){if(previous.url)global.URL.revokeObjectURL(previous.url);previous.dialog?.remove();if(previous.trigger?.isConnected)previous.trigger.focus?.();}}
+  async function drawSummaryImage(summary) {
+    await doc.fonts?.ready;
+    if(doc.fonts?.load)await Promise.all([400,500,600,700].map(weight=>doc.fonts.load(weight+' 24px Montserrat')));
+    const logo=new global.Image();logo.src='assets/minerva-logo.png';await logo.decode();
+    const canvas=doc.createElement('canvas'),width=1200,pad=56;canvas.width=width;canvas.height=1;
+    const ctx=canvas.getContext('2d');if(!ctx)throw Error('Não foi possível preparar a imagem neste navegador.');
+    const commands=[],blue='#2c5372',ink='#233b4d',muted='#526575',line='#d6dfe7';
+    const rect=(x,y,w,h,color)=>commands.push(c=>{c.fillStyle=color;c.fillRect(x,y,w,h);});
+    const write=(value,x,y,maxWidth,size=21,weight=400,color=ink,align='left')=>{
+      const font=weight+' '+size+'px Montserrat';ctx.font=font;
+      const lines=[];let current='';
+      for(const word of String(value??'').split(/\s+/)){if(!word)continue;const parts=[];let part='';for(const char of word){if(part&&ctx.measureText(part+char).width>maxWidth){parts.push(part);part='';}part+=char;}if(part)parts.push(part);for(const token of parts){const next=current?current+' '+token:token;if(current&&ctx.measureText(next).width>maxWidth){lines.push(current);current=token;}else current=next;}}
+      if(current)lines.push(current);if(!lines.length)lines.push('');
+      lines.forEach((text,index)=>commands.push(c=>{c.font=font;c.fillStyle=color;c.textAlign=align;c.textBaseline='top';c.fillText(text,x,y+index*size*1.45);}));
+      return lines.length*size*1.45;
+    };
+    let y=52;
+    write('MINERVA FOODS · CLAIMS',pad,y,790,17,600,blue);y+=35;
+    y+=write(summary.title,pad,y,850,32,600,blue)+12;
+    const logoWidth=142,logoHeight=logoWidth*logo.naturalHeight/logo.naturalWidth;commands.push(c=>c.drawImage(logo,width-pad-logoWidth,48,logoWidth,logoHeight));
+    y+=write(summary.period,pad,y,width-pad*2,21,500)+15;
+    for(const filter of summary.filters)y+=write(filter,pad,y,width-pad*2,17,400,muted);
+    if(summary.demo)y+=write('Demonstração · Dados Fictícios',pad,y+8,width-pad*2,18,600,'#997128')+8;
+    y+=24;rect(pad,y,width-pad*2,3,blue);y+=30;
+    for(const section of summary.sections){
+      y+=write(section.heading,pad,y,width-pad*2,25,600,blue)+5;
+      y+=write(section.note,pad,y,width-pad*2,18,400,muted)+19;
+      const cols=section.metrics.length,colWidth=(width-pad*2)/cols,metricY=y,metricStart=commands.length;let metricHeight=0;
+      section.metrics.forEach((metric,index)=>{const x=pad+index*colWidth+18,labelH=write(metric.label,x,metricY+18,colWidth-36,16,600,muted);metricHeight=Math.max(metricHeight,18+labelH+12+write(metric.value,x,metricY+18+labelH+12,colWidth-36,cols===3?30:37,700,blue)+18);});
+      commands.splice(metricStart,0,c=>{c.fillStyle='#eaeff5';c.fillRect(pad,metricY,width-pad*2,metricHeight);});
+      y=metricY+metricHeight+22;
+      for(const [index,row] of section.rows.entries()){
+        const numberWidth=37,labelX=pad+numberWidth,valueWidth=300;
+        write(String(index+1).padStart(2,'0'),pad,y,numberWidth-8,16,600,muted);
+        const labelH=write(row.label||'Não Informado',labelX,y,width-pad*2-numberWidth-valueWidth-25,19,500,ink);
+        const valueH=write(row.value,width-pad,y,valueWidth,23,700,blue,'right');
+        const noteY=y+Math.max(labelH,valueH)+2;y=noteY+write(row.note||'',labelX,noteY,width-pad*2-numberWidth,16,400,muted)+14;
+        rect(pad,y,width-pad*2,1,line);y+=15;
+      }
+      if(!section.rows.length&&section.total)y+=write('Nenhum registro neste recorte.',pad,y,width-pad*2,19,400,muted)+15;
+      y+=write(section.total||'',pad,y,width-pad*2,17,500,muted)+40;
+    }
+    rect(pad,y,width-pad*2,2,blue);y+=19;
+    y+=write(summary.source+' · Posição Dos Dados: '+summary.position,pad,y,width-pad*2,16,500,muted);
+    y+=write('Valores visuais arredondados · Centavos preservados no Excel',pad,y+4,width-pad*2,15,400,muted)+pad;
+    if(y>16000)throw Error('O resumo ficou muito extenso para uma imagem. Reduza a seleção de filtros e tente novamente.');
+    canvas.height=Math.ceil(y);const output=canvas.getContext('2d');output.fillStyle='#ffffff';output.fillRect(0,0,width,canvas.height);for(const draw of commands)draw(output);
+    return await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('Não foi possível gerar a imagem.')),'image/png'));
+  }
+  async function previewImage(tab=currentTab){
+    const name=tabName(tab),data=dataFor(name);if(!data||!doc||!canExport())return;
+    const summary=imageSummary(data,name,{demo:doc.getElementById('demoBanner')?.hidden===false});
+    return previewSummary(summary,'Minerva_'+(name==='carriers'?'Report_Armadores':'Claims_Diretoria')+'_'+(data.meta?.asOf||'resumo')+'.png');
+  }
+  function previewFupImage(){const payload=global.MinervaClaimControl?.getProcurementImagePayload?.();if(!payload||!doc||!canRead())return;return previewSummary(fupImageSummary(payload,{demo:doc.getElementById('demoBanner')?.hidden===false}),'Minerva_FUP_Suprimentos_'+(payload.asOf||'resumo')+'.png');}
+  async function previewSummary(summary,filename){
+    if(!doc||!canRead())return;
+    closeImagePreview();const request=imageVersion,version=sessionVersion,trigger=doc.activeElement;
+    const dialog=doc.createElement('dialog');dialog.className='materials-image-dialog';dialog.setAttribute('aria-labelledby','materialsImageTitle');
+    dialog.innerHTML='<header><div><h2 id="materialsImageTitle">Resumo Em Imagem</h2><p>Mesmo recorte do material · Para compartilhar após conferir a prévia.</p></div><button type="button" class="button button-outline" data-material-image-close aria-label="Fechar prévia">Fechar</button></header><p class="materials-image-status" role="status">Preparando a imagem…</p><div class="materials-image-preview"></div><footer><span>O arquivo só é baixado quando você clicar em Baixar.</span><button type="button" class="button button-outline" data-material-image-copy disabled>Copiar Imagem</button><button type="button" class="button button-primary" data-material-image-download disabled>Baixar PNG</button></footer>';
+    doc.body.append(dialog);const preview={dialog,trigger,blob:null,url:null,filename};imagePreview=preview;
+    dialog.querySelector('[data-material-image-close]').addEventListener('click',closeImagePreview);dialog.addEventListener('cancel',event=>{event.preventDefault();closeImagePreview();});dialog.showModal();
+    const current=()=>imagePreview===preview&&imageVersion===request&&sessionVersion===version&&canRead();
+    const status=dialog.querySelector('[role="status"]');
+    try{
+      const blob=await drawSummaryImage(summary);if(!current())return;
+      // CSP permits data: images, but deliberately does not permit blob: images.
+      // Keep the Blob for copying/downloading and use its local data URL only for the preview.
+      const dataUrl=await new Promise((resolve,reject)=>{const reader=new global.FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Não foi possível ler a imagem da prévia.'));reader.readAsDataURL(blob);});if(!current())return;
+      const img=doc.createElement('img');img.src=dataUrl;img.alt=summary.title+' · '+summary.period+' · '+summary.filters.join(' · ')+' · '+summary.source+' · '+summary.sections.map(section=>section.heading+' — '+section.note+': '+section.metrics.map(metric=>metric.label+': '+metric.value).join('; ')).join('. ');
+      try{await img.decode();if(!img.naturalWidth||!img.naturalHeight)throw Error();}catch{throw Error('Não foi possível exibir a imagem. Feche a prévia e tente novamente.');}if(!current())return;
+      preview.blob=blob;preview.url=global.URL.createObjectURL(blob);dialog.querySelector('.materials-image-preview').append(img);
+      const download=dialog.querySelector('[data-material-image-download]'),copy=dialog.querySelector('[data-material-image-copy]');download.disabled=false;copy.disabled=!(global.navigator?.clipboard?.write&&global.ClipboardItem);
+      status.textContent=copy.disabled?'Prévia pronta. Use Baixar PNG; este navegador não oferece cópia de imagens.':'Prévia pronta. Confira o recorte antes de copiar ou baixar.';
+      download.addEventListener('click',()=>{if(!current())return;const link=doc.createElement('a');link.href=preview.url;link.download=preview.filename;doc.body.append(link);link.click();link.remove();status.textContent='Download solicitado.';});
+      copy.addEventListener('click',async()=>{if(!current()||copy.disabled)return;copy.disabled=true;try{await global.navigator.clipboard.write([new global.ClipboardItem({'image/png':preview.blob})]);if(current())status.textContent='Imagem copiada. Cole na conversa ou no documento desejado.';}catch{if(current())status.textContent='O navegador não permitiu copiar. Você pode usar Baixar PNG.';}finally{if(current())copy.disabled=false;}});
+    }catch(error){if(current())status.textContent=error?.message||'Não foi possível preparar a prévia. Tente novamente.';}
+  }
   function workbook(data,tab,external={},year=inputYear) {
     const X=global.XLSX;if(!X)throw Error('A biblioteca de Excel não está disponível. Atualize a página.');const wb=X.utils.book_new();
     const add=(name,headers,rows,numbers=[])=>{const sheet=X.utils.aoa_to_sheet([headers,...rows]);sheet['!cols']=headers.map((_,index)=>({wch:numbers.includes(index)?23:34}));sheet['!autofilter']={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:rows.length,c:headers.length-1}})};for(let row=1;row<=rows.length;row++)for(const col of numbers){const cell=sheet[X.utils.encode_cell({r:row,c:col})];if(cell?.t==='n')cell.z=headers[col].includes('USD')?'#,##0.00':'#,##0';}X.utils.book_append_sheet(wb,sheet,name);};
@@ -172,11 +273,11 @@
   function exportExcel(tab=currentTab) { const name=tabName(tab),data=dataFor(name);if(!data||!canExport())return;try{const wb=workbook(data,name,inputs.periods?.[String(inputYear)]||{},inputYear);global.XLSX.writeFile(wb,`Minerva_${name==='carriers'?'Report_Armadores':'Claims_Diretoria'}_${data.meta?.asOf||'atual'}.xlsx`,{compression:true});return wb;}catch(error){inputError=error.message;render();} }
   if(doc){
     doc.addEventListener('submit',event=>{const filter=event.target.closest('[data-material-filter]'),form=event.target.closest('[data-material-inputs]');if(filter){event.preventDefault();const tab=tabName(filter.dataset.materialFilter),values=id=>global.MinervaMultiSelect?.values(doc.getElementById(id))||Array.from(doc.getElementById(id)?.selectedOptions||[]).map(option=>option.value);states[tab].years=cleanYears(values('materials-'+tab+'-years'));states[tab].months=cleanMonths(values('materials-'+tab+'-months'));render(undefined,tab);}else if(form){event.preventDefault();saveInputs(form);}});
-    doc.addEventListener('click',event=>{const button=event.target.closest('[data-material-action]');if(!button)return;const action=button.dataset.materialAction;if(action==='pdf')exportPdf();else if(action==='excel')exportExcel();else if(action==='clear'){states[currentTab].years=[];states[currentTab].months=[];render();}else if(action==='expand'||action==='collapse')button.closest('.materials-base')?.querySelectorAll('.materials-reason').forEach(detail=>detail.open=action==='expand');});
+    doc.addEventListener('click',event=>{const button=event.target.closest('[data-material-action]');if(!button)return;const action=button.dataset.materialAction;if(action==='image')previewImage();else if(action==='fup-image')previewFupImage();else if(action==='pdf')exportPdf();else if(action==='excel')exportExcel();else if(action==='clear'){states[currentTab].years=[];states[currentTab].months=[];render();}else if(action==='expand'||action==='collapse')button.closest('.materials-base')?.querySelectorAll('.materials-reason').forEach(detail=>detail.open=action==='expand');});
     doc.addEventListener('change',event=>{if(event.target.matches('[data-material-input-year]')){const year=Number(event.target.value);if(Number.isInteger(year)&&year>=2000&&year<=2100){inputYear=year;render();}}else if(event.target.matches('[data-material-agreement-month]')){agreementMonth=Number(event.target.value);render();}});
     doc.addEventListener('toggle',event=>{if(event.target.matches?.('.materials-filters'))states[currentTab].filtersOpen=event.target.open;else if(event.target.matches?.('.materials-editor'))states[currentTab].editorOpen=event.target.open;else if(event.target.matches?.('[data-material-group]')){const id=event.target.dataset.materialGroup;event.target.open?openGroups.add(id):openGroups.delete(id);}},true);
-    doc.addEventListener('minerva:session-updated',()=>{if(global.MINERVA_HOSTED!==true)return;const key=profileKey();if(key===sessionKey)return;const identity=profileIdentity(global.MinervaTeam?.getProfile?.()),changedIdentity=Boolean(sessionIdentity&&identity!==sessionIdentity);sessionKey=key;sessionIdentity=identity;sessionVersion++;inputRequest=saveRequest=null;inputsLoaded=inputsLoading=saving=false;inputs={revision:null,periods:{}};inputError='';openGroups.clear();states.directors.editorOpen=states.carriers.editorOpen=false;stopPrint();if(!canRead()||changedIdentity){model=null;for(const name of ['directors','carriers']){const host=doc.getElementById(hostId(name));if(host)host.innerHTML='';}}else if(model)render();});
+    doc.addEventListener('minerva:session-updated',()=>{if(global.MINERVA_HOSTED!==true)return;const key=profileKey();if(key===sessionKey)return;const identity=profileIdentity(global.MinervaTeam?.getProfile?.()),changedIdentity=Boolean(sessionIdentity&&identity!==sessionIdentity);sessionKey=key;sessionIdentity=identity;sessionVersion++;inputRequest=saveRequest=null;inputsLoaded=inputsLoading=saving=false;inputs={revision:null,periods:{}};inputError='';openGroups.clear();states.directors.editorOpen=states.carriers.editorOpen=false;stopPrint();closeImagePreview();if(!canRead()||changedIdentity){model=null;for(const name of ['directors','carriers']){const host=doc.getElementById(hostId(name));if(host)host.innerHTML='';}}else if(model)render();});
     global.addEventListener?.('afterprint',stopPrint);
   }
-  return {render,exportPdf,exportExcel,getViewState,setViewState,sanitizeViewState,buildPages,workbook,cleanYears,cleanMonths,period,agreementValue,loadInputs};
+  return {render,exportPdf,exportExcel,previewImage,previewFupImage,imageSummary,fupImageSummary,drawSummaryImage,getViewState,setViewState,sanitizeViewState,buildPages,workbook,cleanYears,cleanMonths,period,agreementValue,loadInputs};
 });

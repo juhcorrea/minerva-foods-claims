@@ -19,7 +19,7 @@
   function dateCell(value,style){const serial=excelDate(value);return serial===null?textCell(value,style):numberCell(serial,style);}
   const columns=['Ordem','Faturamento','Contêiner / NF','Abertura','Dias','USD','Status'];
   const fonts=[{size:11},{size:11,bold:true},{size:11,bold:true,color:'FFFFFF'},{size:18,bold:true,color:'FFFFFF'},{size:10},{size:13,bold:true,color:'FFFFFF'},{size:13,bold:true}];
-  const fills=['FFFFFF','E4E7EB','233F57','2E5372','EDF4F8','F4F0E5','BDB58C'];
+  const fills=['FFFFFF','E4E7EB','233F57','2C5372','EAEFF5','F4F0E5','C7B475'];
   const styles=[
     {},{fill:3},{num:164},{fill:3,num:164},{font:1,num:165},{font:1,fill:3,num:165},{num:166},{fill:3,num:166},
     {font:2,fill:4},{font:5,fill:4,align:'left'},{font:5,fill:4,num:165},{font:2,fill:5,align:'left'},{font:2,fill:5,num:165},

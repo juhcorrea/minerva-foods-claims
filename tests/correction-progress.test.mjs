@@ -50,7 +50,7 @@ async function mark(env,admin,snapshot,group,done,extra={}){return call(env,'/ap
 test('correction follow-up persists for viewers across sessions without changing report data',async()=>{
  const env=environment(),admin=await login(env),visitor=await ask(env);await approve(env,admin.cookie,visitor.body.userId);
  const saved=await publish(env,admin);assert.equal(saved.status,200);const snapshot=saved.body,g=snapshot.model.correctionGroups[0];
- assert.match(g.progress.key,/^[a-f0-9]{64}$/);assert.deepEqual(g.progress,{key:g.progress.key,done:false,receiptDivergence:false,updatedAt:null,updatedBy:null});
+ assert.match(g.progress.key,/^[a-f0-9]{64}$/);assert.deepEqual(g.progress,{key:g.progress.key,progressRevision:'none',done:false,receiptDivergence:false,updatedAt:null,updatedBy:null});
  const financialBefore=env.BUCKET.objects.get('private/report-latest-v1.json').text;
  const result=await mark(env,admin,snapshot,g,true);assert.equal(result.status,200);assert.equal(result.body.progress.done,true);assert.equal(result.body.progress.updatedBy,'Owner');assert.equal(result.body.progress.updatedByUserId,undefined);
  assert.equal(result.body.reportRevision,snapshot.revision);assert.equal(env.BUCKET.objects.get('private/report-latest-v1.json').text,financialBefore);
@@ -193,4 +193,17 @@ test('Gado corrections cannot be acknowledged through an old group key while oth
  assert(normal?.progress?.key);assert.equal((await mark(env,admin,after,normal,true)).status,200);
  const reloaded=(await call(env,'/api/report?years=2025,2026',admin.cookie)).body;
  assert(engine.getCorrectionReviewModel(reloaded.model).correctionGroups.find(group=>group.reference==='SO/SECOND').progress.done);
+});
+
+
+test('legacy report route shares workflow fields and accepts the first override of an inherited acknowledgement',async()=>{
+ const env=environment(),admin=await login(env),input=sampleInput();input.control=[input.control[0],input.control[1]];input.bd[0][40]='Recebido (USD)';input.bd[1][40]=250;input.control[0][20]='Valor Integral Claim';Object.assign(input.control[1],{3:'ME',10:'FORNECEDOR TESTE',20:1000});
+ const snapshot=(await publish(env,admin,input)).body,group=snapshot.model.correctionGroups[0];
+ const legacy=await mark(env,admin,snapshot,group,true);assert.equal(legacy.status,200);
+ const loaded=(await call(env,'/api/report?years=2025,2026',admin.cookie)).body,row=engine.buildCorrectionReviewItems(loaded.model).find(item=>item.groups.some(g=>g.progress.key===group.progress.key));assert(row.progress.done);assert.equal(row.progress.progressRevision,'none','Inherited legacy mark has no current queue-entry revision');
+ const fields={responsible:'Analista Exemplo',note:'Conferir documento',dueDate:'2026-12-20',progressRevision:'none',receiptDivergence:true};
+ const missingRevision={...fields};delete missingRevision.progressRevision;assert.equal((await mark(env,admin,loaded,row,false,missingRevision)).status,400);
+ const saved=await mark(env,admin,loaded,row,false,fields);assert.equal(saved.status,200);assert.equal(saved.body.progress.note,fields.note);
+ const stale=await mark(env,admin,loaded,row,false,{...fields,note:'Alteração antiga'});assert.equal(stale.status,409);assert.equal(stale.body.code,'CORRECTION_PROGRESS_CHANGED');
+ const current=(await call(env,'/api/report?years=2025,2026',admin.cookie)).body,item=engine.buildCorrectionReviewItems(current.model).find(item=>item.progress.key===row.progress.key);assert.equal(item.progress.responsible,fields.responsible);assert.equal(item.progress.progressRevision,saved.body.progress.progressRevision);assert.deepEqual(current.model.summary,snapshot.model.summary);
 });

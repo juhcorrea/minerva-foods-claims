@@ -90,6 +90,22 @@
     el.textContent = message || '';
     el.classList.toggle('is-error', Boolean(error));
   }
+  function reportLoadStatus(status, message='', progress=null) {
+    app.state.publishedLoadStatus=status;
+    const loading=status==='loading',failed=status==='error',panel=$('publishedLoadStatus');
+    body.classList.toggle('report-first-load',(loading||failed)&&!app.state.model);
+    if (!panel) return;
+    panel.hidden=!loading&&!failed;
+    panel.classList.toggle('is-error',failed);
+    $('publishedLoadTitle').textContent=failed?'Não Foi Possível Atualizar':app.state.model?'Atualizando A Base Publicada':'Buscando A Base Publicada';
+    const previousDate=app.state.publishedMeta?.updatedAt;
+    $('publishedLoadMessage').textContent=message+(app.state.model&&(loading||failed)?' Os dados da última leitura permanecem na tela'+(previousDate?' · publicação de '+timestamp(previousDate):'')+'.':'');
+    const meter=$('publishedLoadProgress');meter.hidden=!loading;
+    if(progress&&Number.isInteger(progress.total)&&progress.total>0&&Number.isInteger(progress.loaded)&&progress.loaded>=0&&progress.loaded<=progress.total){meter.max=progress.total;meter.value=progress.loaded;meter.setAttribute('aria-valuetext',progress.loaded+' de '+progress.total+' partes conferidas');}
+    else{meter.removeAttribute('value');meter.removeAttribute('aria-valuetext');}
+    $('publishedLoadRetry').hidden=!failed;
+    panel.setAttribute('aria-busy',String(loading));
+  }
   function memberMessage(message, error) {
     const el = $('teamMemberMessage');
     if (!el) return;
@@ -106,6 +122,7 @@
     shell.insertBefore(gate, shell.querySelector('main'));
     $('teamRetrySession').addEventListener('click', boot);
     $('teamChangeAccount').addEventListener('click', logout);
+    $('publishedLoadRetry')?.addEventListener('click',()=>loadReport(app.getOptions()));
 
     const toolbar = document.createElement('section');
     toolbar.id = 'teamToolbar';
@@ -175,6 +192,7 @@
     if ($('sidebarUpdatedBy')) $('sidebarUpdatedBy').textContent = '';
     if (reportController) reportController.abort();
     ++loadVersion; reportController = null; loadingReport = false;
+    reportLoadStatus('idle');
     body.classList.remove('team-session-pending', 'team-authenticated', 'team-admin', 'team-editor', 'team-reviewer', 'team-viewer');
     body.classList.add('team-denied');
     $('teamGate').hidden = false;
@@ -364,8 +382,10 @@
         if (visibleStatus) visibleStatus.textContent = 'Conferindo publicação…';
         setMessage('Conferindo a versão publicada…');
       }
+      reportLoadStatus('loading',$('teamMessage')?.textContent||'Buscando a base publicada…',progress.phase==='download'||progress.phase==='projection'?progress:null);
     };
     loadingReport = true;
+    reportLoadStatus('loading','Conferindo a última versão publicada…');
     refreshControls();
     try {
       const key = reportQuery(opts);
@@ -397,6 +417,7 @@
       publishedMeta = payload.revision ? payload : null;
       if (!payload.model) {
         showEmptyReport();
+        reportLoadStatus('empty');
         setMessage(canUpdateBases() ? 'Carregue e analise as duas planilhas. Depois clique em Publicar atualização para disponibilizar o relatório.' : 'Nenhum relatório publicado. Aguarde a administração.');
         return true;
       }
@@ -409,11 +430,13 @@
         }));
       }
       setMessage('Você está consultando a última versão publicada do relatório.');
+      reportLoadStatus('ready');
       return true;
     } catch (error) {
       if (requestVersion !== loadVersion) return false;
       if (error.name === 'AbortError') {
         if (timedOut) setMessage(phase === 'projection' ? 'A preparação da leitura ultrapassou 10 minutos. As bases foram preservadas; use Atualizar visão para retomar de onde parou.' : phase === 'download' ? 'O carregamento das bases ultrapassou 3 minutos. A publicação foi preservada; tente novamente em Atualizar visão.' : phase === 'analysis' ? 'O cálculo no navegador ultrapassou 1 minuto. Tente novamente em Atualizar visão.' : 'A atualização demorou mais de 30 segundos. Tente novamente em Atualizar visão.', true);
+        if(timedOut)reportLoadStatus('error',$('teamMessage')?.textContent||'O carregamento demorou mais que o esperado. Tente novamente.');
         return false;
       }
       if (error.status === 401 || error.status === 403) {
@@ -423,10 +446,12 @@
       if (error.status === 404) {
         publishedMeta = null;
         showEmptyReport();
+        reportLoadStatus('empty');
         setMessage('Nenhum relatório publicado. Aguarde a administração.');
         return true;
       }
       setMessage(error.message, true);
+      reportLoadStatus('error',error.message||'Verifique a conexão e tente novamente.');
       return false;
     } finally {
       global.clearTimeout(timeout);

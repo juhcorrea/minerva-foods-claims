@@ -1,0 +1,43 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const materials=require('../dist/materials.js'),data=require('../dist/materials-data.js');
+const claim=(row,extra={})=>({row,sgr:'QA-'+row,order:'QA/'+row,armador:'Armador Exemplo',supplier:'Fornecedor Exemplo',country:'BRA',reason:'Avaria',pending:'Aguardando Retorno',status:'EM NEGOCIAÇÃO - PROCEDENTE',claimed:100.49,rncDate:'2026-05-01',...extra});
+test('image and workbook retain the same filtered totals and keep historical negotiation separate',()=>{
+ const source={meta:{asOf:'2026-11-30',years:[2026],suppliers:['Fornecedor Exemplo'],operations:['ME']},executiveReport:{controlClaims:[claim(2),claim(3,{rncDate:'2020-01-01',claimed:200.49}),claim(4,{pending:'FUP SUPRIMENTOS',claimed:999.99})]}};
+ const model=data.build(source,{years:[2026],months:[]}),before=JSON.stringify(model),image=materials.imageSummary(model,'directors',{demo:true});
+ assert.equal(image.sections[0].metrics[0].value,'US$ 1.100');assert.equal(image.sections[1].metrics[0].value,'US$ 301');assert.match(image.sections[1].note,/Todos os anos/);assert.equal(image.source,'Base: BD');assert.equal(image.position,'30/11/2026');assert(image.demo);assert(image.filters.includes('Fornecedor: Fornecedor Exemplo'));assert(image.filters.includes('Operação: ME'));
+ const monthly=materials.imageSummary(data.build(source,{years:[2026],months:[5]}),'directors');assert.equal(monthly.sections[1].metrics[0].value,'US$ 100');assert.match(monthly.sections[1].note,/2026 · Maio/);assert.equal(JSON.stringify(model),before);
+ global.XLSX=require('../dist/vendor/xlsx.full.min.js');const workbook=materials.workbook(model,'directors');assert.equal(workbook.Sheets.Resumo.B2.v,1100.48);assert.equal(workbook.Sheets.Resumo.B3.v,300.98);assert.equal(workbook.Sheets.Resumo.B3.z,'#,##0.00');
+});
+test('carrier image ranks the existing Top3 portfolio and retains full universe total',()=>{
+ const rows=[claim(1,{armador:'Primeiro',claimed:1000.49}),claim(2,{armador:'Segundo',claimed:800.49}),claim(3,{armador:'Terceiro',claimed:500.49}),claim(4,{armador:'Quarto',claimed:100.49})],model=data.build({meta:{asOf:'2026-11-30'},executiveReport:{controlClaims:rows}},{years:[],months:[]}),image=materials.imageSummary(model,'carriers');
+ assert.equal(image.sections[0].metrics[0].value,'US$ 2.301');assert.deepEqual(image.sections[0].rows.map(row=>row.label),['Primeiro','Segundo','Terceiro']);assert.match(image.sections[0].total,/US\$ 2\.402 · 4 armadores/);
+});
+test('FUP image distinguishes global cards from list filters and uses unique claims count',()=>{
+ const payload={period:'Carteira aberta · Todos os anos',asOf:'2026-11-30',suppliers:['Exemplo'],operations:['ME'],total:100.75,globalTotals:{negotiation:500.25,legal:80.25,total:580.5},criteria:[['Claims únicos do filtro',2],['Busca','QA'],['País','Brasil'],['Status','Aguardando'],['Colunas macro','Fornecedor: Exemplo']],groups:[{supplier:'Primeiro',total:60.5,claimCount:2},{supplier:'Segundo',total:40.25,claimCount:1}]};
+ const before=JSON.stringify(payload),image=materials.fupImageSummary(payload);assert.equal(image.sections[0].metrics[2].value,'US$ 581');assert.equal(image.sections[1].metrics[0].value,'US$ 101');assert.equal(image.sections[1].metrics[1].value,'2');assert(image.filters.includes('Busca: QA'));assert(image.filters.includes('Colunas macro: Fornecedor: Exemplo'));assert.equal(JSON.stringify(payload),before);
+});
+test('PNG rendering wraps long filters, loads local brand/font and performs no download',async()=>{
+ const painted=[],loaded=[];let canvas,images=0;
+ const ctx={font:'',fillRect(){},drawImage(){images++;},measureText(text){return {width:String(text).length*parseInt(this.font.split(' ')[1])*0.56};},fillText(text,x,y){painted.push({text,x,y});}};
+ const document={addEventListener(){},fonts:{ready:Promise.resolve(),load:font=>{loaded.push(font);return Promise.resolve();}},createElement(tag){assert.equal(tag,'canvas');return canvas={width:0,height:0,getContext:()=>ctx,toBlob:callback=>callback(new Blob(['test'],{type:'image/png'}))};}};
+ const context={document,Blob,Image:class{naturalWidth=1200;naturalHeight=506;async decode(){assert.equal(this.src,'assets/minerva-logo.png');}},addEventListener(){},console};context.window=context;
+ vm.runInNewContext(fs.readFileSync(require.resolve('../dist/materials.js'),'utf8'),context);
+ const summary={title:'Report De Claims Diretoria',period:'2026 · Maio',filters:['Fornecedor: '+('Nome Muito Longo '.repeat(50))],source:'Base: BD',position:'30/11/2026',sections:[{heading:'Resumo',note:'Todos Os Anos',metrics:[{label:'Total Geral',value:'US$ 123.456.789'}],rows:[{label:'Fornecedor '+('Extenso '.repeat(20)),value:'US$ 123.456.789',note:'2 claims'}],total:'Total Inclui Todos'}]};
+ const before=JSON.stringify(summary),blob=await context.MinervaMaterials.drawSummaryImage(summary);assert.equal(blob.type,'image/png');assert.equal(canvas.width,1200);assert(canvas.height>500);assert(painted.filter(item=>item.text.includes('Nome Muito Longo')).length>3);assert(painted.every(item=>item.x>=0&&item.x<1200&&item.y>=0&&item.y<canvas.height));assert(painted.some(item=>item.text==='US$ 123.456.789'));assert.equal(images,1);assert(loaded.includes('700 24px Montserrat'));assert.equal(JSON.stringify(summary),before);
+});
+
+test('preview uses CSP-compatible data image and keeps actions disabled until PNG decoding succeeds',async()=>{
+ const policy=fs.readFileSync(require.resolve('../worker/entry.js'),'utf8').match(/img-src[^;]+/)[0];assert.match(policy,/data:/);assert.doesNotMatch(policy,/blob:/);
+ let finishDecode,decoded,previewImage,downloadUrls=0,downloadCalls=0;const nodes={};
+ const element=()=>({disabled:true,textContent:'',addEventListener(){},append(value){this.child=value;},remove(){},setAttribute(){},showModal(){},isConnected:true});
+ for(const key of ['[data-material-image-close]','[data-material-image-download]','[data-material-image-copy]','[role="status"]','.materials-image-preview'])nodes[key]=element();
+ nodes['[role="status"]'].textContent='Preparando a imagem…';
+ const ctx={font:'',fillRect(){},drawImage(){},fillText(){},measureText:text=>({width:String(text).length*10})};
+ const document={addEventListener(){},getElementById:()=>null,fonts:{ready:Promise.resolve(),load:()=>Promise.resolve()},body:{append(){}},createElement(tag){if(tag==='canvas')return {getContext:()=>ctx,toBlob:callback=>callback(new Blob(['png'],{type:'image/png'}))};if(tag==='dialog')return {...element(),querySelector:key=>nodes[key]};if(tag==='img'){previewImage={...element(),naturalWidth:0,naturalHeight:0,decode:()=>new Promise((resolve,reject)=>{finishDecode=success=>{decoded=success;if(success){previewImage.naturalWidth=1200;previewImage.naturalHeight=1600;resolve();}else reject(Error('decode'));};})};return previewImage;}if(tag==='a'){downloadCalls++;throw Error('Download must require a click');}throw Error(tag);}};
+ const context={document,Blob,Image:class{naturalWidth=1200;naturalHeight=506;async decode(){}},FileReader:class{readAsDataURL(blob){assert.equal(blob.type,'image/png');this.result='data:image/png;base64,cG5n';this.onload();}},URL:{createObjectURL(){downloadUrls++;return 'blob:download-only';},revokeObjectURL(){}},MinervaClaimControl:{getProcurementImagePayload:()=>({asOf:'2026-11-30',period:'Todos Os Anos',criteria:[],groups:[],globalTotals:{negotiation:1,legal:0,total:1},total:1})},addEventListener(){}};context.window=context;
+ vm.runInNewContext(fs.readFileSync(require.resolve('../dist/materials.js'),'utf8'),context);
+ const pending=context.MinervaMaterials.previewFupImage();await new Promise(resolve=>setImmediate(resolve));assert.match(previewImage.src,/^data:image\/png;/);assert.equal(downloadUrls,0);assert(nodes['[data-material-image-download]'].disabled);assert.match(nodes['[role="status"]'].textContent,/Preparando/);assert.equal(nodes['.materials-image-preview'].child,undefined);
+ finishDecode(true);await pending;assert(decoded);assert.equal(downloadUrls,1);assert.equal(downloadCalls,0);assert.equal(nodes['[data-material-image-download]'].disabled,false);assert.equal(nodes['.materials-image-preview'].child,previewImage);assert.match(previewImage.alt,/Base: BD/);assert.match(nodes['[role="status"]'].textContent,/Prévia pronta/);
+ const failed=context.MinervaMaterials.previewFupImage();await new Promise(resolve=>setImmediate(resolve));finishDecode(false);await failed;assert.match(nodes['[role="status"]'].textContent,/Não foi possível exibir/);assert.equal(downloadUrls,1);assert.equal(downloadCalls,0);
+});

@@ -87,7 +87,7 @@ test('analytical detail headers use field names while keeping exact amounts and 
 test('the original situation chart and both financial rankings stay visible before the additional case-status view',()=>{
  const ui=executive(),model=fixture(),before=JSON.stringify(model);ui.api.renderClaims(model,ui.claims);const html=ui.claims.innerHTML;
  assert.match(html,/Claims em aberto por país · 2026/);assert.match(html,/class="exec-sla"/);assert.match(html,/Valor reclamado por motivo/);assert.match(html,/Valor reclamado por causador/);
- for(const color of ['#2E5372','#BDB58C','#E84752'])assert(html.includes('background:'+color));
+ for(const color of ['#2C5372','#C7B475','#E83948'])assert(html.includes('background:'+color));
  const countryId=html.match(/class="exec-country-row" data-exec-detail="([^"]+)"/)[1];ui.claims.events.click({target:{closest:()=>({dataset:{execDetail:countryId}})}});
  for(const reference of ['NEG-KEEP','NEG-FUP','ANALYSIS','COSTS'])assert(ui.content.innerHTML.includes(reference));assert.doesNotMatch(ui.content.innerHTML,/FORWARDED|DENIED/);
  assert.equal(JSON.stringify(model),before);assert.doesNotMatch(visible(html),columnCodes);

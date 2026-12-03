@@ -61,7 +61,7 @@
 .rx-rank-body>span>b{display:block;font-weight:500;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rx-rank-body>span>strong{flex:0 0 auto;font-size:calc(11px * var(--minerva-text-scale,1));font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
 .rx-rank-body>i{display:block;height:4px;background:var(--canvas);border-radius:3px;overflow:hidden}
-.rx-rank-body>i>b{display:block;height:100%;background:#2e5372;border-radius:inherit}
+.rx-rank-body>i>b{display:block;height:100%;background:#2c5372;border-radius:inherit}
 .rx-rank-body>small{display:block;font-size:calc(8px * var(--minerva-text-scale,1));color:var(--rx-muted);margin-top:4px}
 .rx-rank:hover .rx-rank-body>span>b{text-decoration:underline;text-underline-offset:3px}
 .rx-dashboard button:focus-visible{outline:2px solid var(--blue);outline-offset:3px}

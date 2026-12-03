@@ -59,11 +59,39 @@ test('large progress backup roundtrip preserves every entry while each stored ob
 
 test('storage accepts unresolved receipt divergence and rejects invalid or contradictory states without writing',async()=>{
  const bucket=new Bucket(),hash=key('receipt-divergence'),review={...entry(false),receiptDivergence:true};
- await saveProgressEntry(bucket,hash,review);assert.deepEqual((await readCorrectionProgress(bucket)).value.entries[hash],review);
+ const saved=await saveProgressEntry(bucket,hash,review);assert.deepEqual((await readCorrectionProgress(bucket)).value.entries[hash],saved.entry);assert.deepEqual({...saved.entry,entryRevision:undefined},{...review,entryRevision:undefined});
  const before=JSON.stringify([...bucket.objects]);
  for(const bad of [{...entry(),receiptDivergence:true},{...entry(false),receiptDivergence:'true'},{...entry(false),receiptDivergence:null},{...entry(false),receiptDivergence:1}]){
   await assert.rejects(saveProgressEntry(bucket,hash,bad),error=>error.code==='INVALID_CORRECTION_PROGRESS');assert.equal(JSON.stringify([...bucket.objects]),before);
   assert.throws(()=>partitionCorrectionProgress({schemaVersion:1,entries:{[hash]:bad}}),error=>error.code==='CORRECTION_PROGRESS_INVALID');
  }
  await saveProgressEntry(bucket,hash,entry());assert.equal((await readCorrectionProgress(bucket)).value.entries[hash].done,true,'Legacy adjusted writes remain accepted');
+});
+
+
+test('follow-up details survive state changes and stale same-item edits cannot overwrite a saved review',async()=>{
+ const bucket=new Bucket(),hash=key('workflow'),details={responsible:'Financeiro Exemplo',note:'Conferir a parcela com a equipe.\nRetornar após revisão.',dueDate:'2026-12-15'};
+ for(const field of ['responsible','note','dueDate'])await assert.rejects(saveProgressEntry(bucket,hash,{...entry(false),receiptDivergence:true,[field]:details[field]}),error=>error.code==='INVALID_CORRECTION_PROGRESS');assert.equal(bucket.objects.size,0,'Workflow fields require an explicit revision even on first save');
+ const first=await saveProgressEntry(bucket,hash,{...entry(false),receiptDivergence:true,...details},{expectedRevision:'none'});
+ assert.equal(first.entry.note,details.note);assert.match(first.entry.entryRevision,/^[a-f0-9-]{36}$/);
+ await assert.rejects(saveProgressEntry(bucket,hash,{...entry(false),receiptDivergence:true,note:'Stale edit'},{expectedRevision:'none'}),error=>error.code==='CORRECTION_PROGRESS_CHANGED');
+ assert.equal((await readCorrectionProgress(bucket)).value.entries[hash].note,details.note);
+ const done=await saveProgressEntry(bucket,hash,entry(true),{expectedRevision:first.entry.entryRevision});for(const [field,value]of Object.entries(details))assert.equal(done.entry[field],value,'A state-only write preserves '+field);
+ const legacy=await saveProgressEntry(bucket,hash,entry(false));for(const [field,value]of Object.entries(details))assert.equal(legacy.entry[field],value,'An old client preserves '+field);
+ const cleared=await saveProgressEntry(bucket,hash,{...entry(false),receiptDivergence:true,responsible:'',note:'',dueDate:''},{expectedRevision:legacy.entry.entryRevision});assert.equal(cleared.entry.note,'');
+});
+
+test('concurrent edits to one item accept only one matching revision while unrelated items still merge',async()=>{
+ const bucket=new Bucket(),hash='d'.repeat(64);let arrived=0,release;const barrier=new Promise(resolve=>release=resolve),get=bucket.get.bind(bucket);
+ bucket.get=async key=>{const found=await get(key);if(key===CORRECTION_PROGRESS_KEYS[14]&&arrived<2){arrived++;if(arrived===2)release();await barrier;}return found;};
+ const results=await Promise.allSettled(['First review','Second review'].map(note=>saveProgressEntry(bucket,hash,{...entry(false),receiptDivergence:true,note},{expectedRevision:'none'})));
+ assert.equal(results.filter(result=>result.status==='fulfilled').length,1);assert.equal(results.find(result=>result.status==='rejected').reason.code,'CORRECTION_PROGRESS_CHANGED');
+ const winner=results.find(result=>result.status==='fulfilled').value.entry;assert.deepEqual((await readCorrectionProgress(bucket)).value.entries[hash],winner);
+});
+
+test('workflow validation rejects oversized text, non-text, invalid dates and malformed concurrency tokens without writing',async()=>{
+ const bucket=new Bucket(),hash=key('invalid-workflow');
+ for(const fields of [{responsible:'x'.repeat(121)},{responsible:'A\nB'},{note:'x'.repeat(2001)},{note:{}},{note:'bad\u0000text'},{dueDate:'2026-02-30'},{dueDate:'03/12/2026'},{dueDate:null},{entryRevision:7}])await assert.rejects(saveProgressEntry(bucket,hash,{...entry(false),...fields}),error=>error.code==='INVALID_CORRECTION_PROGRESS');
+ for(const expectedRevision of [null,{},7,'','x'.repeat(101)])await assert.rejects(saveProgressEntry(bucket,hash,entry(false),{expectedRevision}),error=>error.code==='INVALID_CORRECTION_PROGRESS');
+ assert.equal(bucket.objects.size,0);
 });

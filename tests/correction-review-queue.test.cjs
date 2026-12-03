@@ -31,8 +31,8 @@ test('all issue kinds use the correct sheet namespace, even with coincident Exce
 function appFixture(){
  const api=fixture(),model=synthetic(),applied={},sheets={},details=[],document={addEventListener(){},createElement(){let html='';return {set innerHTML(value){html=value;},content:{querySelectorAll:()=>[],get textContent(){return html.replace(/<[^>]*>/g,'');}}};}},window={MinervaCorrectionImpact:api,addEventListener(){}};
  hydrateReview(model,row=>row.groups.some(group=>group.id==='g1'));vm.runInNewContext(fs.readFileSync(require.resolve('../dist/table-filters.js'),'utf8'),{document,window,Intl});const F=window.MinervaTableFilters;
- const context={window,E:engine,F,state:{model,controlName:'Synthetic.xlsx'},filterValue:id=>applied[id]||'',filterValues:id=>applied[id]||[],normalize:value=>String(value??'').toUpperCase(),esc:value=>String(value??'').replace(/</g,'&lt;'),money:String,moneyExact:value=>value==null?'—':String(value),integer:String,earliestDate:values=>(values||[]).slice().sort()[0]||null,date:String,correctionGroups:()=>model.correctionGroups,groupChanges:g=>g.changes||[],correctionProgressCell:g=>'MARK '+g.progress?.key,canMarkCorrections:()=>false,progressDate:String,worksheet:(_wb,name,headers,rows)=>sheets[name]={headers,rows},table:(headers,rows)=>JSON.stringify({headers,rows}),showDetail:(title,html)=>details.push({title,html}),activeDetail:null};
- vm.createContext(context);vm.runInContext([between(app,'  function table','  function paged'),between(app,'  function analystNames','  function populateAnalysts'),between(app,'  const ISSUE_HEADERS','  function correctionRows'),between(app,'  function rowRanges','  function renderCorrections'),between(app,'  function correctionDetail','  function renderMethodExtra'),between(app,'  function correctionWorksheets','  function makeWorkbook')].join('\n'),context);const tables=[],renderTable=context.table;context.table=(headers,rows,options)=>{tables.push({headers,rows,options});return renderTable(headers,rows,options);};return {context,model,applied,F,sheets,details,tables};
+ const context={window,E:engine,F,$:()=>null,state:{model,controlName:'Synthetic.xlsx'},filterValue:id=>applied[id]||'',filterValues:id=>applied[id]||[],normalize:value=>String(value??'').toUpperCase(),esc:value=>String(value??'').replace(/</g,'&lt;'),money:String,moneyExact:value=>value==null?'—':String(value),integer:String,earliestDate:values=>(values||[]).slice().sort()[0]||null,date:String,correctionGroups:()=>model.correctionGroups,groupChanges:g=>g.changes||[],correctionProgressCell:g=>'MARK '+g.progress?.key,canMarkCorrections:()=>false,progressDate:String,worksheet:(_wb,name,headers,rows)=>sheets[name]={headers,rows},table:(headers,rows)=>JSON.stringify({headers,rows}),showDetail:(title,html)=>details.push({title,html}),activeDetail:null};
+ vm.createContext(context);vm.runInContext([between(app,'  function table','  function paged'),between(app,'  function analystNames','  function populateAnalysts'),between(app,'  const ISSUE_HEADERS','  function correctionRows'),between(app,'  function rowRanges','  function renderCorrections'),between(app,'  function correctionFollowupForm','  async function toggleCorrectionProgress'),between(app,'  function correctionDetail','  function renderMethodExtra'),between(app,'  function correctionWorksheets','  function makeWorkbook')].join('\n'),context);const tables=[],renderTable=context.table;context.table=(headers,rows,options)=>{tables.push({headers,rows,options});return renderTable(headers,rows,options);};return {context,model,applied,F,sheets,details,tables};
 }
 test('one queue honors multi filters, exports only selected sources and keeps both financial values in detail',()=>{
  const h=appFixture();h.applied.analystFilter=['Ana','Bruna'];h.applied.correctionProgressFilter=['done','pending'];assert.equal(h.context.reviewRows().length,2);
@@ -200,4 +200,61 @@ test('real Reembolso scope excludes linked and orphan receipts from the correcti
  assert.equal(rows.length,1);assert.equal(rows[0].reference,normal);assert.deepEqual(plain(rows[0].controlRows),[3]);assert.deepEqual(plain(rows[0].bdRows),[3]);assert(rows[0].groups.length);assert(rows[0].audits.length);assert(!JSON.stringify(rows).includes('REEMBOLSO/'));
  const cells=h.context.reviewCells(rows[0]);assert(cells[0].includes(normal));h.context.correctionDetail(rows[0].id);assert.equal(h.details.at(-1).title,'Conferência · '+normal);assert(!h.details.at(-1).html.includes('REEMBOLSO/'));
  h.context.correctionWorksheets({});assert.equal(h.sheets['Fila de conferencia'].rows.length,1);assert.equal(h.sheets['Fila de conferencia'].rows[0][0],normal);assert(h.sheets.Correcoes.rows.length);assert(h.sheets['Auditoria correcoes'].rows.length);assert(!JSON.stringify(h.sheets).includes('REEMBOLSO/'));assert.equal(JSON.stringify(h.model),before,'Rendering and export do not mutate the financial model');assert.equal(JSON.stringify({bd,control}),sources);
+});
+
+
+test('follow-up editor, search, shared responses and Excel preserve responsible, note and due date independently of financial values',async()=>{
+ const h=progressFixture(),item=h.context.reviewRows()[0],key=item.progress.key,financial=item.referenceAmount,problems=JSON.stringify(item.problems);
+ for(const source of [...item.groups,...item.audits,...item.issues])Object.assign(source.reviewProgress,{receiptDivergence:true,done:false,progressRevision:'before-review'});
+ h.respond(async payload=>({progress:{key,...payload,updatedBy:'Reviewer QA',updatedAt:'2026-12-03T12:00:00Z',progressRevision:'after-review'},correctionProgressRevision:'tracking-v2'}));
+ const fields={responsible:'Pessoa QA',note:'Conferir <script>malicious()</script>\nPróxima ação',dueDate:'2026-12-15',progressRevision:'before-review'};
+ await h.context.toggleCorrectionProgress(h.button(item),fields);assert.equal(h.calls.length,1);assert.equal(h.calls[0].progressRevision,'before-review');
+ const row=h.context.reviewRows().find(r=>r.progress.key===key);assert.equal(row.referenceAmount,financial);assert.equal(JSON.stringify(row.problems),problems);assert.equal(row.progress.note,fields.note);
+ h.context.correctionDetail(row.id);const html=h.details.at(-1).html;assert(html.includes('Acompanhamento Da Divergência'));assert(html.includes('name="responsible"'));assert(html.includes('name="dueDate"'));assert(html.includes('name="note"'));assert(!html.includes('<script>'));assert(html.includes('&lt;script>'));
+ h.applied.correctionSearch='Pessoa QA';assert.equal(h.context.reviewRows().length,1);h.context.correctionWorksheets({});
+ const exported=h.sheets['Fila de conferencia'];for(const [header,value]of [['Responsável Pelo Acompanhamento',fields.responsible],['Observação Do Acompanhamento',fields.note],['Prazo Do Acompanhamento',fields.dueDate]])assert.equal(exported.rows[0][exported.headers.indexOf(header)],value);
+ h.context.window.MinervaTeam.getProfile=()=>({role:'viewer'});assert(h.context.correctionFollowupForm(row).includes('<fieldset disabled>'));assert(!h.context.correctionFollowupForm(row).includes('type="submit"'));
+});
+
+test('a conflict keeps the editor unsaved and reports another reviewer change without replacing the current model',async()=>{
+ const h=progressFixture(),row=h.context.reviewRows()[0];for(const source of [...row.groups,...row.audits,...row.issues])Object.assign(source.reviewProgress,{receiptDivergence:true,done:false,progressRevision:'old'});
+ const before=JSON.stringify(h.model);h.respond(async()=>{throw Object.assign(new Error('Changed'),{status:409,code:'CORRECTION_PROGRESS_CHANGED'});});const button=h.button(row);
+ await h.context.toggleCorrectionProgress(button,{responsible:'QA',note:'Keep draft',dueDate:'',progressRevision:'old'});assert.equal(JSON.stringify(h.model),before);assert.equal(button.disabled,false);assert(h.messages.at(-1).text.includes('Outra pessoa'));assert.equal(h.renders,0);
+});
+
+
+test('sorting and filtering a detail retain typed follow-up values only for the same open item and revisions',()=>{
+ const h=progressFixture(),row=h.context.reviewRows()[0],key=row.progress.key;
+ for(const source of [...row.groups,...row.audits,...row.issues])Object.assign(source.reviewProgress,{done:false,receiptDivergence:true,progressRevision:'saved-v1',responsible:'Saved person',note:'Saved note',dueDate:'2026-12-10'});
+ const typed={responsible:{value:'Typed person'},note:{value:'Typed note <keep>\nSecond line'},dueDate:{value:'2026-12-18'}},form={dataset:{correctionFollowupForm:key,progressRevision:'saved-v1',reportRevision:'source-revision'},elements:{namedItem:name=>typed[name]}},dialog={open:true};
+ h.context.$=id=>id==='detailDialog'?dialog:id==='detailContent'?{querySelector:()=>form}:null;
+ h.context.correctionDetail(row.id);
+ h.F.importState({tables:[{id:'detail-correction-financial',filters:[],sort:{column:1,direction:'desc'}}]});h.context.activeDetail();
+ let html=h.details.at(-1).html;assert(html.includes('value="Typed person"'));assert(html.includes('Typed note &lt;keep>\nSecond line'));assert(html.includes('value="2026-12-18"'));assert(!html.includes('value="Saved person"'));
+ h.F.importState({tables:[{id:'detail-correction-financial',filters:[{column:3,values:['Divergência']}],sort:null}]});h.context.activeDetail();html=h.details.at(-1).html;assert(html.includes('value="Typed person"'));assert(html.includes('Typed note &lt;keep>'));
+ const original=JSON.stringify(h.model);assert.equal(h.context.reviewRows().find(item=>item.progress.key===key).progress.note,'Saved note','Draft never mutates shared model');
+ form.dataset.correctionFollowupForm='another-item';assert(!h.context.correctionFollowupForm(row).includes('Typed person'));form.dataset.correctionFollowupForm=key;
+ form.dataset.progressRevision='old-revision';assert(!h.context.correctionFollowupForm(row).includes('Typed person'));form.dataset.progressRevision='saved-v1';
+ form.dataset.reportRevision='other-publication';assert(!h.context.correctionFollowupForm(row).includes('Typed person'));form.dataset.reportRevision='source-revision';
+ dialog.open=false;assert(!h.context.correctionFollowupForm(row).includes('Typed person'),'Closing the detail discards its local draft');assert.equal(JSON.stringify(h.model),original);
+});
+
+test('a delayed save for one item never displays a success message inside another open detail',async()=>{
+ const h=progressFixture(),row=h.context.reviewRows()[0];for(const source of [...row.groups,...row.audits,...row.issues])Object.assign(source.reviewProgress,{done:false,receiptDivergence:true,progressRevision:'old'});
+ let finish;h.respond(()=>new Promise(resolve=>finish=resolve));const status={textContent:'Draft not saved'},form={dataset:{correctionFollowupForm:'other-key',progressRevision:'other-revision'},querySelector:()=>status};
+ h.context.$=id=>id==='detailDialog'?{open:true}:id==='detailContent'?{querySelector:()=>form}:null;h.context.activeDetail=()=>{};
+ const pending=h.context.toggleCorrectionProgress(h.button(row),{responsible:'QA',note:'Save A',dueDate:'',progressRevision:'old'});h.context.activeDetail=()=>{};
+ finish({progress:{key:row.progress.key,done:false,receiptDivergence:true,responsible:'QA',note:'Save A',dueDate:'',progressRevision:'new'},correctionProgressRevision:'global-new'});await pending;
+ assert.equal(status.textContent,'Draft not saved');assert.equal(h.context.reviewRows().find(item=>item.progress.key===row.progress.key).progress.note,'Save A');
+});
+
+
+test('sorting during a save refreshes the same item and keeps edits typed after submission visibly unsaved',async()=>{
+ const h=progressFixture(),row=h.context.reviewRows()[0],key=row.progress.key;for(const source of [...row.groups,...row.audits,...row.issues])Object.assign(source.reviewProgress,{done:false,receiptDivergence:true,progressRevision:'old'});
+ const values={responsible:{value:'QA'},note:{value:'Sent note'},dueDate:{value:''}},status={textContent:''},form={dataset:{correctionFollowupForm:key,progressRevision:'old',reportRevision:'source-revision'},elements:{namedItem:name=>values[name]},querySelector:()=>status};
+ h.context.$=id=>id==='detailDialog'?{open:true}:id==='detailContent'?{querySelector:()=>form}:null;let finish,refresh=0;h.respond(()=>new Promise(resolve=>finish=resolve));h.context.activeDetail=()=>{};
+ const pending=h.context.toggleCorrectionProgress(h.button(row),{responsible:'QA',note:'Sent note',dueDate:'',progressRevision:'old'});
+ values.note.value='New edit typed during save';h.context.activeDetail=()=>{refresh++;const html=h.context.correctionFollowupForm(h.context.reviewRows().find(item=>item.progress.key===key));assert(html.includes('New edit typed during save'));};
+ finish({progress:{key,done:false,receiptDivergence:true,responsible:'QA',note:'Sent note',dueDate:'',progressRevision:'new'},correctionProgressRevision:'global-new'});await pending;
+ assert.equal(refresh,1);assert.equal(form.dataset.progressRevision,'new');assert(status.textContent.includes('ainda não salvas'));assert.equal(h.context.reviewRows().find(item=>item.progress.key===key).progress.note,'Sent note');
 });

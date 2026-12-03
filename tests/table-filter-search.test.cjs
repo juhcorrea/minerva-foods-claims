@@ -110,3 +110,36 @@ test('first manual edit during an initially-all search drops invisible outside s
 test('compact popup has search first, two footer actions and collapsed optional sorting',()=>{
  const t=fixture();t.prepare('orders',[{order:'A',status:'Aberto'}]);const popup=t.open('orders');assert.equal(popup.children[0].className,'filter-search-label');assert.equal(popup.querySelectorAll('.column-filter-footer button').length,2);assert.equal(popup.querySelector('.column-filter-title'),null);assert.equal(popup.querySelector('.column-filter-only'),null);assert.equal(popup.querySelector('.column-sort-disclosure').hasAttribute('open'),false);assert.equal(popup.style.width,'220px');assert.equal(apply(popup).textContent,'Aplicar');
 });
+
+test('direct heading sorting keeps the exact decimals, current filters and export scope, with missing values last',()=>{
+ const t=fixture(),host=t.document.createElement('div');t.document.body.append(host);
+ const rows=[{id:'high',supplier:'A',amount:100.49},{id:'low',supplier:'A',amount:100.01},{id:'other',supplier:'B',amount:1},{id:'equal',supplier:'A',amount:100.01},{id:'missing',supplier:'A',amount:null}],before=JSON.stringify(rows),headers=['Fornecedor','Valor USD'];
+ t.F.importState({tables:[{id:'claims',filters:[{column:0,values:['A']}]},{id:'other',sort:{column:0,direction:'desc'}}]});
+ let visible=[],changes=0;
+ const render=()=>{visible=t.F.prepare('claims',headers,rows,row=>[row.supplier,row.amount===null?'—':Math.round(row.amount)],'Claims',{sortValues:row=>[row.supplier,row.amount]});host.innerHTML='<table><thead><tr>'+headers.map((h,i)=>'<th aria-sort="'+t.F.ariaSort('claims',i)+'">'+t.F.heading('claims',i,h)+'</th>').join('')+'</tr></thead></table>';};
+ t.F.onChange(id=>{assert.equal(id,'claims');changes++;render();});render();
+ const button=()=>host.querySelector('[data-sort-table="claims"][data-sort-column="1"]');
+ assert.equal(button().tagName,'BUTTON','Native buttons support keyboard activation without a separate keyboard handler');assert.equal(button().getAttribute('type'),'button');assert.match(button().getAttribute('aria-label'),/Do menor para o maior/);
+ t.click(button());assert.deepEqual(visible.map(row=>row.id),['low','equal','high','missing']);assert.equal(host.querySelectorAll('th')[1].getAttribute('aria-sort'),'ascending');assert.equal(t.document.activeElement,button());assert.match(button().getAttribute('aria-label'),/Do maior para o menor/);assert.equal(host.querySelector('.column-sort-indicator').textContent,'↑');
+ t.click(button());assert.deepEqual(visible.map(row=>row.id),['high','low','equal','missing']);assert.equal(host.querySelectorAll('th')[1].getAttribute('aria-sort'),'descending');assert.equal(host.querySelector('.column-sort-indicator').textContent,'↓');assert.equal(changes,2);
+ const exported=plain(t.F.exportState());assert.deepEqual(exported.tables.find(item=>item.id==='claims'),{id:'claims',filters:[{column:0,values:['A']}],sort:{column:1,direction:'desc'}});assert.deepEqual(exported.tables.find(item=>item.id==='other'),{id:'other',filters:[],sort:{column:0,direction:'desc'}});assert.equal(JSON.stringify(rows),before);
+ t.F.resetSort('claims');assert.deepEqual(visible.map(row=>row.id),['high','low','equal','missing']);assert.equal(t.F.has('claims'),true);assert.equal(host.querySelectorAll('th')[1].getAttribute('aria-sort'),'none');
+});
+
+test('direct headings sort real dates and accented text while the funnel remains a cancellable independent draft',()=>{
+ const t=fixture(),host=t.document.createElement('div');t.document.body.append(host);
+ const rows=[{name:'Zulu',date:'31/12/2026'},{name:'Árvore',date:'02/01/2025'},{name:'Beta',date:'01/12/2025'},{name:'Cedro',date:'31/02/2025'}],headers=['Fornecedor','Data RNC'];let visible=[];
+ const render=()=>{visible=t.F.prepare('dated',headers,rows,row=>[row.name,row.date]);host.innerHTML=headers.map((h,i)=>t.F.heading('dated',i,h)).join('');};t.F.onChange(render);render();
+ const sort=col=>t.click(host.querySelector('[data-sort-table="dated"][data-sort-column="'+col+'"]'));
+ sort(1);assert.deepEqual(visible.map(row=>row.name),['Árvore','Beta','Zulu','Cedro']);sort(1);assert.deepEqual(visible.map(row=>row.name),['Zulu','Beta','Árvore','Cedro']);
+ sort(0);assert.deepEqual(visible.map(row=>row.name),['Árvore','Beta','Cedro','Zulu']);const committed=plain(t.F.exportState());
+ const popup=t.open('dated',0);t.search(popup,'Beta');t.click(popup.querySelector('[data-sort-direction="desc"]'));assert.deepEqual(plain(t.F.exportState()),committed,'The funnel does not directly sort or apply its search');
+ sort(0);assert.equal(t.document.querySelector('.column-filter-popup'),null);assert.equal(t.F.has('dated'),false,'The uncommitted search must not filter the rows');assert.deepEqual(visible.map(row=>row.name),['Zulu','Cedro','Beta','Árvore']);
+ const menu=t.open('dated',0);t.click(menu.querySelector('[data-sort-direction="asc"]'));t.click(apply(menu));assert.deepEqual(visible.map(row=>row.name),['Árvore','Beta','Cedro','Zulu'],'Existing menu sorting still commits through Apply');
+});
+
+test('repeated headings restore focus to the same table group after a shared sort',()=>{
+ const t=fixture(),host=t.document.createElement('div');t.document.body.append(host);const rows=[{order:'B',status:'Aberto'},{order:'A',status:'Aberto'}];
+ const render=()=>{t.prepare('shared',rows);host.innerHTML='<section>'+t.F.heading('shared',0,'Ordem')+'</section><section>'+t.F.heading('shared',0,'Ordem')+'</section>';};t.F.onChange(render);render();
+ t.click(host.querySelectorAll('[data-sort-table="shared"]')[1]);assert.equal(t.document.activeElement,host.querySelectorAll('[data-sort-table="shared"]')[1]);assert.equal(t.document.activeElement.closest('section').querySelector('.column-sort-indicator').textContent,'↑');
+});

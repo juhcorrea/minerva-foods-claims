@@ -10,7 +10,7 @@ const lightPayload=()=>({revision:'r1',model:{meta:{reportView:'suppliers',corre
 function harness(){
  const requests=[],applied=[],messages=[];let fresh=payload(),meta=metadata(),failMeta=false,pauseMeta=null;
  const context={reportCache:createReportCache(),reportQuery,session:{approved:true},reportController:null,loadVersion:0,loadingReport:false,publishedMeta:null,AbortController,
-  global:{setTimeout:()=>1,clearTimeout(){}},refreshControls(){},showEmptyReport(){},canUpdateBases:()=>true,setMessage:(...args)=>messages.push(args),
+  global:{setTimeout:()=>1,clearTimeout(){}},refreshControls(){},showEmptyReport(){},reportLoadStatus(){},$:()=>null,canUpdateBases:()=>true,setMessage:(...args)=>messages.push(args),
   lockGate(_title,message){context.session=null;context.reportCache.clear();messages.push([message,true]);},
   app:{getOptions:()=>opts,setPublishedReport:value=>{applied.push(value);return true;}},
   api:async(url)=>{requests.push(url);if(url==='/api/report/meta'){if(failMeta)throw Object.assign(Error('Sem acesso'),{status:403});if(pauseMeta)return pauseMeta;return meta;}return fresh;}};

@@ -33,8 +33,8 @@ test('projected browser calculation preserves every financial and audit result a
   for(const selection of variants){
     const options={years:[2026],asOf:'2026-11-10',lossFormula:'subtract-negotiating',...selection},actual=await f.runner.analyze(f.manifest,options),expected=E.analyze(f.input.bd,f.input.control,options);
     delete expected.unmatchedControls;expected.meta.correctionProgressRevision='none';
-    for(const group of expected.correctionGroups||[])group.progress={key:await correctionProgressKey(group,webcrypto),done:false,receiptDivergence:false,updatedAt:null,updatedBy:null};
-    for(const {item,identity}of E.correctionReviewTargets(expected,f.input.bd,f.input.control)){const reviewProgress={key:hash(identity),done:false,receiptDivergence:false,updatedAt:null,updatedBy:null};for(const source of [...item.groups,...item.audits,...item.issues])source.reviewProgress=reviewProgress;}
+    for(const group of expected.correctionGroups||[])group.progress={key:await correctionProgressKey(group,webcrypto),progressRevision:'none',done:false,receiptDivergence:false,updatedAt:null,updatedBy:null};
+    for(const {item,identity}of E.correctionReviewTargets(expected,f.input.bd,f.input.control)){const reviewProgress={key:hash(identity),progressRevision:'none',done:false,receiptDivergence:false,updatedAt:null,updatedBy:null};for(const source of [...item.groups,...item.audits,...item.issues])source.reviewProgress=reviewProgress;}
     assert.deepEqual(actual,expected,JSON.stringify(selection));assert(!JSON.stringify(actual).includes('PRIVATE UNUSED'));
   }
   assert.equal(f.reads.length,f.manifest.parts.length,'Subsequent filters reuse this revision only in memory');
@@ -58,9 +58,9 @@ for(const sector of ['Gado Vivo','REEMBOLSO'])test('receipt divergence survives 
  const input=sources();input.control[0][2]='Setor';input.control[2][2]=sector;
  const f=manifestFixture(input),options={allYears:true,asOf:'2026-11-24'},first=await f.runner.analyze(f.manifest,options),items=E.buildCorrectionReviewItems(first);
  assert(items.length);assert(items.every(item=>!item.controlRows.includes(3)));
- const key=items[0].progress.key;f.manifest.progress={revision:'finance-review',entries:{[key]:{done:false,receiptDivergence:true,updatedAt:'2026-11-24T12:00:00Z',updatedBy:'Reviewer Example'}}};
+ const key=items[0].progress.key;f.manifest.progress={revision:'finance-review',entries:{[key]:{done:false,receiptDivergence:true,updatedAt:'2026-11-24T12:00:00Z',updatedBy:'Reviewer Example',responsible:'Financeiro Exemplo',note:'Conferir parcelas',dueDate:'2026-12-15',progressRevision:'review-details-v1'}}};
  const reads=f.reads.length,marked=await f.runner.analyze(f.manifest,options),current=E.buildCorrectionReviewItems(marked).find(item=>item.progress.key===key);
- assert.equal(current.progress.done,false);assert.equal(current.progress.receiptDivergence,true);assert.equal(current.progress.updatedBy,'Reviewer Example');
+ assert.equal(current.progress.done,false);assert.equal(current.progress.receiptDivergence,true);assert.equal(current.progress.updatedBy,'Reviewer Example');assert.equal(current.progress.responsible,'Financeiro Exemplo');assert.equal(current.progress.note,'Conferir parcelas');assert.equal(current.progress.dueDate,'2026-12-15');assert.equal(current.progress.progressRevision,'review-details-v1');
  assert.deepEqual(marked.summary,first.summary);assert.equal(f.reads.length,reads);
  const next=manifestFixture(input);next.manifest.progress=f.manifest.progress;
  const reloaded=await next.runner.analyze(next.manifest,options);assert.equal(E.buildCorrectionReviewItems(reloaded).find(item=>item.progress.key===key).progress.receiptDivergence,true);
@@ -74,7 +74,7 @@ test('a legacy-only acknowledged correction is inherited and an explicit queue u
  Object.assign(input.control[1],{1:2025,3:'ME',10:'Fornecedor A',14:50.0625,19:50.0625,20:100.125,23:'Reembolsado'});
  const f=manifestFixture(input),options={allYears:true,asOf:'2026-11-10'},initial=await f.runner.analyze(f.manifest,options),group=initial.correctionGroups[0];assert(group);
  f.manifest.progress.entries[group.progress.key]={done:true,updatedAt:'2026-11-10T12:00:00Z',updatedBy:'Legacy reviewer'};
- const inherited=await f.runner.analyze(f.manifest,options),item=E.buildCorrectionReviewItems(inherited).find(item=>item.groups.length);assert.equal(item.progress.done,true);assert.notEqual(item.progress.key,group.progress.key);
+ const inherited=await f.runner.analyze(f.manifest,options),item=E.buildCorrectionReviewItems(inherited).find(item=>item.groups.length);assert.equal(item.progress.done,true);assert.notEqual(item.progress.key,group.progress.key);assert.equal(item.progress.progressRevision,'none');
  f.manifest.progress.entries[item.progress.key]={done:false,updatedAt:'2026-11-10T13:00:00Z',updatedBy:'Current reviewer'};
  const undone=await f.runner.analyze(f.manifest,options),current=E.buildCorrectionReviewItems(undone).find(candidate=>candidate.progress.key===item.progress.key);assert.equal(current.progress.done,false);assert.equal(undone.correctionGroups[0].progress.done,true);
 });

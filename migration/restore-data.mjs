@@ -29,7 +29,7 @@ function validateObject(value,definition){
     sanitizeMigrationMaterials(value,{rejectUnknown:true});
   }else if(definition.key.includes('correction-progress')){
     keys(value,['schemaVersion','entries'],'Correções');
-    mapValues(value.entries,(v,k)=>{requireValue(/^[a-f0-9]{64}$/.test(k),'Correções: chave inválida.');fields(v,['done','receiptDivergence','updatedAt','updatedBy','updatedByUserId','reportRevision'],'Correção');requireValue(isCorrectionProgressState(v),'Correções: marcação inválida.');},'Correções');
+    mapValues(value.entries,(v,k)=>{requireValue(/^[a-f0-9]{64}$/.test(k),'Correções: chave inválida.');fields(v,['done','receiptDivergence','updatedAt','updatedBy','updatedByUserId','reportRevision','responsible','note','dueDate','entryRevision'],'Correção');requireValue(isCorrectionProgressState(v),'Correções: marcação inválida.');},'Correções');
   }else{
     keys(value,['schemaVersion','revision','updatedAt','updatedBy','updatedByUserId','files','asOf','bd','control'],'Bases');
     requireValue(typeof value.revision==='string','Bases: revisão ausente.');
